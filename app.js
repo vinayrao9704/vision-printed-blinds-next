@@ -9,6 +9,7 @@ const meas=v=>{const s=String(v??'').trim().replace(/["”″]/g,'').trim();if(!
 const num=v=>{const n=parseFloat(String(v??'').replace(/[$,\s]/g,''));return isNaN(n)?null:n};
 const money=n=>n==null||isNaN(n)?'—':(n<0?'-':'')+'$'+Math.abs(n).toLocaleString('en-CA',{minimumFractionDigits:2,maximumFractionDigits:2});
 const usd=n=>n==null||isNaN(n)?'—':'US$'+(+n).toFixed(2);
+const toUsd=c=>Math.round(c/fx()*1e4)/1e4,sgn=v=>(v<0?'-':'+')+money(Math.abs(v));
 const uid=p=>p+'_'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 const addDays=(iso,n)=>{const d=new Date(iso+'T12:00:00');d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)};
@@ -54,14 +55,14 @@ function calcLine(l){
   if(w&&h&&l.mount==='Outside+100'){w+=100;h+=100}
   w=Math.max(0,Math.round(w));h=Math.round(h);
   const it=ITEM(l.itemId),ty=it?it.type:(l.type||''),raw=w*h/1e6,area=raw?Math.max(raw,typeMin(ty)):0;
-  const base=num(l.rate)!=null?num(l.rate):(hasPrice(it)?+it.price:null);
+  const base=num(l.rateCad)!=null?num(l.rateCad)/fx():num(l.rate)!=null?num(l.rate):(hasPrice(it)?+it.price:null);
   let adj=0,perPc=0;(l.opts||[]).forEach(o=>{const x=S.opt.find(p=>p.id===o);if(!x)return;const a=+x.adj||0;if(x.unit==='pc')perPc+=a;else if(x.unit==='mH')perPc+=a*h/1000;else adj+=a});
   const rate=base==null?null:base+adj,qty=Math.max(1,parseInt(l.qty)||1);
   return{w,h,raw,area,rate,perPc,qty,usd:rate==null||!area?null:(area*rate+perPc)*qty,label:it?itemLabel(it):[l.type,l.custom||'Custom item'].filter(Boolean).join(' · '),pdfLabel:it?itemLabel(it,' - '):[l.type,l.custom||'Custom item'].filter(Boolean).join(' - '),type:it?it.type:(l.type||''),it};
 }
 function totals(q){
   const st=S.st,L=q.lines.map(l=>({...l,...calcLine(l)}));
-  const missing=L.some(l=>l.usd==null),costUsd=L.reduce((s,l)=>s+(l.usd||0),0),fr=num(q.freightUsd)||0,x=fx();
+  const missing=L.some(l=>l.usd==null),costUsd=L.reduce((s,l)=>s+(l.usd||0),0),x=fx(),fr=num(q.freightCad)!=null?num(q.freightCad)/x:(num(q.freightUsd)||0);
   const costCad=r2((costUsd+fr)*x);let sub;
   if(q.mode==='fixed')sub=r2(num(q.fixed)||0);else if(q.mode==='markup')sub=r2(costCad*(1+(num(q.markup)||0)/100));else sub=r2(costCad+(num(q.profit)||0));
   const dp=Math.min(95,Math.max(0,num(q.discount)||0)),regular=dp?r2(sub/(1-dp/100)):sub,discAmt=r2(regular-sub);
@@ -76,7 +77,8 @@ function linePrices(lines,regular){
 const qStatus=q=>(q.status==='Draft'||q.status==='Sent')&&q.valid&&q.valid<today()?'Expired':q.status;
 const paidOf=o=>r2((o.payments||[]).reduce((s,p)=>s+(+p.amount||0),0));
 const bal=o=>!o.t||o.status==='Cancelled'?0:r2(o.t.total-paidOf(o));
-function profitOf(o){if(!o.t)return{v:0,actual:false};const s=o.sup||{};if(num(s.costUsd)!=null)return{v:r2(o.t.sub-((num(s.costUsd)||0)+(num(s.freightUsd)||0))*(o.t.fx||fx())),actual:true};return{v:o.t.profit,actual:false}}
+function supCad(o){const s=o.sup||{},x=(o.t&&o.t.fx)||fx(),g=(c,u)=>num(s[c])!=null?num(s[c]):num(s[u])!=null?r2(num(s[u])*x):null;return{c:g('costCad','costUsd'),f:g('freightCad','freightUsd')}}
+function profitOf(o){if(!o.t)return{v:0,actual:false};const{c,f}=supCad(o);if(c!=null)return{v:r2(o.t.sub-c-(f||0)),actual:true,noFr:f==null};return{v:o.t.profit,actual:false}}
 const pill=s=>`<span class="pill ${s==='Accepted'||s==='Closed'||s==='Quoted'?'ok':s==='Declined'||s==='Expired'||s==='Cancelled'?'bad':s==='Draft'?'':'out'}">${esc(s)}</span>`;
 
 /* ---------- data layer ---------- */
@@ -192,15 +194,15 @@ function catRows(){
   const L=S.cat.filter(c=>(U.catT==='All'||c.type===U.catT)&&(!q||[c.code,c.collection,c.colour,c.type,c.style,c.opacity,c.size,c.supplier].join(' ').toLowerCase().includes(q))).sort((a,b)=>(a.type||'').localeCompare(b.type||'')||(a.collection||'').localeCompare(b.collection||''));
   if(!L.length)return`<div class="empty">${S.cat.length?'No items match.':'No supplier items yet. Add one, or import your supplier price sheet.'}</div>`;
   const total=L.length;L.splice(U.catN||150);
-  return`<table class="stack"><thead><tr><th>Product</th><th>Code</th><th>Colour</th><th>Light</th>${isAdmin()?'<th class="num">US$/m²</th><th class="num">CAD/sq ft</th>':''}<th>Supplier</th></tr></thead><tbody>${L.map(c=>`<tr ${isAdmin()?`data-act="cat-edit" data-id="${esc(c.id)}" tabindex="0"`:''}><td><b>${esc(c.collection||'—')}</b><br><span class="muted">${esc([c.type,c.style,c.size].filter(Boolean).join(' · '))}</span></td><td class="nw">${esc(c.code)}</td><td>${esc(c.colour)}</td><td>${esc(c.opacity)}</td>${isAdmin()?`<td class="num">${hasPrice(c)?(+c.price).toFixed(2):'<span class="warn">Needs price</span>'}</td><td class="num">${hasPrice(c)?money(c.price*x/10.7639):''}</td>`:''}<td>${esc(c.supplier)}</td></tr>`).join('')}</tbody></table>${total>L.length?`<p class="muted" style="margin-top:12px">Showing ${L.length} of ${total}. Search or pick a type to narrow it down, or <button class="btn sm" data-act="cat-more">show more</button></p>`:''}`;
+  return`<table class="stack"><thead><tr><th>Product</th><th>Code</th><th>Colour</th><th>Light</th>${isAdmin()?'<th class="num">CAD/m²</th><th class="num">CAD/sq ft</th>':''}<th>Supplier</th></tr></thead><tbody>${L.map(c=>`<tr ${isAdmin()?`data-act="cat-edit" data-id="${esc(c.id)}" tabindex="0"`:''}><td><b>${esc(c.collection||'—')}</b><br><span class="muted">${esc([c.type,c.style,c.size].filter(Boolean).join(' · '))}</span></td><td class="nw">${esc(c.code)}</td><td>${esc(c.colour)}</td><td>${esc(c.opacity)}</td>${isAdmin()?`<td class="num">${hasPrice(c)?money(c.price*x):'<span class="warn">Needs price</span>'}</td><td class="num">${hasPrice(c)?money(c.price*x/10.7639):''}</td>`:''}<td>${esc(c.supplier)}</td></tr>`).join('')}</tbody></table>${total>L.length?`<p class="muted" style="margin-top:12px">Showing ${L.length} of ${total}. Search or pick a type to narrow it down, or <button class="btn sm" data-act="cat-more">show more</button></p>`:''}`;
 }
 function vCatalog(){
   const types=['All',...new Set(S.cat.map(c=>c.type).filter(Boolean))];
-  return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Supplier catalog</h1><p class="sub">${plural(S.cat.length,'item')} you can order.${isAdmin()?` Prices are the supplier sheet's US$ per m²; CAD at ${fx().toFixed(2)}.`:''}</p></div><div class="acts">${isAdmin()?'<button class="btn" data-act="cat-import">Import price sheet</button>':''}${isAdmin()?'<button class="btn" data-act="cat-export">Export CSV</button>':''}${isAdmin()?'<button class="btn pri" data-act="cat-new">Add item</button>':''}</div></div>
+  return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Supplier catalog</h1><p class="sub">${plural(S.cat.length,'item')} you can order.${isAdmin()?` All prices are in CAD, converted from the supplier's US$ at ${fx().toFixed(2)} (change the rate in Setup).`:''}</p></div><div class="acts">${isAdmin()?'<button class="btn" data-act="cat-import">Import price sheet</button>':''}${isAdmin()?'<button class="btn" data-act="cat-export">Export CSV</button>':''}${isAdmin()?'<button class="btn pri" data-act="cat-new">Add item</button>':''}</div></div>
   <div class="tools"><input id="catQ" type="search" placeholder="Search code, collection, colour" value="${esc(U.catQ)}" aria-label="Search catalog"><div class="chips">${types.map(t=>`<button class="chip ${U.catT===t?'on':''}" data-act="f-type" data-id="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
   <div id="catList">${catRows()}</div>
-  <div class="vh" style="margin-top:36px"><div><h2>Options and add-ons</h2><p class="sub">Headrails, bottom rails and chains are offered as choices on each window. Add-ons show as tick boxes.${isAdmin()?' Any US$/m² amount is added to the fabric rate.':''}</p></div>${isAdmin()?'<button class="btn" data-act="opt-new">Add option</button>':''}</div>
-  ${S.opt.length?`<table class="stack" style="margin-top:12px"><thead><tr><th>Option</th><th>Choice</th><th>Applies to</th>${isAdmin()?'<th class="num">US$</th><th>Notes</th>':''}</tr></thead><tbody>${S.opt.slice().sort((a,b)=>gIdx(a)-gIdx(b)||(a.applies||'').localeCompare(b.applies||'')||(a.name||'').localeCompare(b.name||'')).map(o=>`<tr ${isAdmin()?`data-act="opt-edit" data-id="${esc(o.id)}" tabindex="0"`:''}><td><b>${esc(o.name)}</b></td><td>${esc(GL[o.group]||'Add-on')}</td><td>${esc(o.applies||'All')}</td>${isAdmin()?`<td class="num">${(+o.adj||0)>=0?'+':''}${(+o.adj||0).toFixed(2)}${UNIT[o.unit||'sqm']}</td><td class="muted">${esc(o.notes)}</td>`:''}</tr>`).join('')}</tbody></table>`:'<div class="empty" style="margin-top:12px">No options yet.</div>'}
+  <div class="vh" style="margin-top:36px"><div><h2>Options and add-ons</h2><p class="sub">Headrails, bottom rails and chains are offered as choices on each window. Add-ons show as tick boxes.${isAdmin()?' Amounts are in CAD. A per-m² amount is added to the fabric rate.':''}</p></div>${isAdmin()?'<button class="btn" data-act="opt-new">Add option</button>':''}</div>
+  ${S.opt.length?`<table class="stack" style="margin-top:12px"><thead><tr><th>Option</th><th>Choice</th><th>Applies to</th>${isAdmin()?'<th class="num">CAD</th><th>Notes</th>':''}</tr></thead><tbody>${S.opt.slice().sort((a,b)=>gIdx(a)-gIdx(b)||(a.applies||'').localeCompare(b.applies||'')||(a.name||'').localeCompare(b.name||'')).map(o=>`<tr ${isAdmin()?`data-act="opt-edit" data-id="${esc(o.id)}" tabindex="0"`:''}><td><b>${esc(o.name)}</b></td><td>${esc(GL[o.group]||'Add-on')}</td><td>${esc(o.applies||'All')}</td>${isAdmin()?`<td class="num">${sgn((+o.adj||0)*fx())}${UNIT[o.unit||'sqm']}</td><td class="muted">${esc(o.notes)}</td>`:''}</tr>`).join('')}</tbody></table>`:'<div class="empty" style="margin-top:12px">No options yet.</div>'}
   </div></section>`;
 }
 
@@ -233,7 +235,7 @@ function vCustomers(){return`<section class="band"><div class="wrap"><div class=
 
 const SF=[['Business details',[['company','Business name'],['tagline','Tagline'],['city','City / region'],['phone','Phone'],['email','Email'],['web','Website'],['signer','Signature line'],['gstNo','GST number (optional)']]],
 ['Shipping estimate (from Hande)',[['expRate','Express rate (CNY per kg)','n'],['expOver','Express oversize fee (CNY per box)','n'],['expFx','Express CNY per US$','n'],['seaRate','Sea rate (CNY per kg)','n'],['seaOver','Sea oversize fee (CNY per box)','n'],['seaFx','Sea CNY per US$','n'],['overLen','Oversize box length over (cm)','n'],['volDiv','Volume weight divisor','n']]],
-['Pricing',[['supplier','Main supplier'],['fx','US$ to CAD rate','n'],['gst','GST %','n'],['validDays','Quote valid for (days)','n'],['insideDeduct','Inside-mount width deduction (mm)','n'],['minArea','Minimum billed area per blind (m²; zip screens 3)','n'],['defMode','Default pricing','mode'],['defMarkup','Default markup on cost (%)','n'],['defProfit','Default target profit ($)','n'],['defDiscount','Default discount shown (%)','n']]],
+['Pricing',[['supplier','Main supplier'],['fx','US$ to CAD rate (converts supplier prices)','n'],['gst','GST %','n'],['validDays','Quote valid for (days)','n'],['insideDeduct','Inside-mount width deduction (mm)','n'],['minArea','Minimum billed area per blind (m²; zip screens 3)','n'],['defMode','Default pricing','mode'],['defMarkup','Default markup on cost (%)','n'],['defProfit','Default target profit ($)','n'],['defDiscount','Default discount shown (%)','n']]],
 ];
 const modeSel=(v,attr)=>`<select ${attr}>${[['markup','Markup on cost (%)'],['profit','Target profit ($)'],['fixed','Fixed price before GST']].map(([k,l])=>`<option value="${k}" ${v===k?'selected':''}>${l}</option>`).join('')}</select>`;
 function vSetup(){
@@ -261,25 +263,25 @@ function openCat(id){
   showModal(head('Supplier catalog',id?(c.collection||c.code||'Item'):'New item')+`<div class="mb"><div class="grid g3">
   ${f('supplier','Supplier')}<label>Product type<select id="ci-type">${[...new Set([...TYPES,c.type].filter(Boolean))].map(t=>`<option ${t===c.type?'selected':''}>${esc(t)}</option>`).join('')}</select></label>${f('collection','Collection / fabric')}
   ${f('style','Style (Bottom up, TDBU…)')}${f('code','Item code')}${f('colour','Colour')}${f('opacity','Light control (blackout, 3%…)')}${f('size','Size (vane / cell)')}
-  ${f('price','Sheet price (US$ per m²)','inputmode="decimal"')}${f('minW','Min width (mm)','inputmode="numeric"')}${f('maxW','Max width (mm)','inputmode="numeric"')}${f('minH','Min height (mm)','inputmode="numeric"')}${f('maxH','Max height (mm)','inputmode="numeric"')}${f('maxArea','Max area (m²)','inputmode="decimal"')}
+  <label>Price (CAD per m²)<input id="ci-pcad" inputmode="decimal" value="${hasPrice(c)?r2(c.price*fx()):''}" data-o="${hasPrice(c)?r2(c.price*fx()):''}"></label>${f('minW','Min width (mm)','inputmode="numeric"')}${f('maxW','Max width (mm)','inputmode="numeric"')}${f('minH','Min height (mm)','inputmode="numeric"')}${f('maxH','Max height (mm)','inputmode="numeric"')}${f('maxArea','Max area (m²)','inputmode="decimal"')}
   <label class="full">Notes<textarea id="ci-notes" rows="2">${esc(c.notes)}</textarea></label></div><p class="calc" id="ciCad"></p></div>
   <div class="mf"><span>${id?`<button class="btn danger ghost" data-act="cat-del">Delete item</button>`:''}</span><div class="acts"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="cat-save">Save item</button></div></div>`);
   ciCad();
 }
-function ciCad(){const p=num(val('ci-price')),e=$('#ciCad');if(e)e.textContent=p==null?'No price yet: quotes using this item will not show a cost.':`= ${money(p*fx())} CAD per m² · ${money(p*fx()/10.7639)} CAD per sq ft`}
+function ciCad(){const p=num(val('ci-pcad')),e=$('#ciCad');if(e)e.textContent=p==null?'No price yet: quotes using this item will not show a cost.':`${money(p/10.7639)} CAD per sq ft · supplier sheet US$${(p/fx()).toFixed(2)} per m² at ${fx().toFixed(2)}`}
 async function saveCat(){
   const o={id:M.id||uid('i')};Object.assign(o,clone(M.id?ITEM(M.id)||{}:{}),{id:o.id});for(const k of['supplier','type','style','collection','code','colour','opacity','size','notes'])o[k]=val('ci-'+k);
-  const p=num(val('ci-price'));o.price=p==null?'':p;for(const k of['minW','maxW','minH','maxH','maxArea'])o[k]=num(val('ci-'+k))||'';
+  const pe=$('#ci-pcad'),pc=num(pe.value);if(pe.value.trim()!==pe.dataset.o)o.price=pc==null?'':toUsd(pc);for(const k of['minW','maxW','minH','maxH','maxArea'])o[k]=num(val('ci-'+k))||'';
   if(!o.code&&!o.collection){toast('Add a code or collection');return}
   hideModal();await put('cat',o);toast('Item saved');
 }
 async function delCat(){const used=S.quo.some(q=>q.lines.some(l=>l.itemId===M.id));if(!(await ask(used?'This item is on some quotes. Those lines will lose their price. Delete anyway?':'Delete this item?','Delete')))return;const id=M.id;hideModal();del('cat',id)}
 function openOpt(id){
   const o=id?S.opt.find(x=>x.id===id):{applies:'All',adj:0,group:'Other'};M={kind:'opt',id:id||null};
-  showModal(head('Option',id?o.name:'New option')+`<div class="mb"><div class="grid g4"><label>Name<input id="op-name" value="${esc(o.name)}" placeholder="Steel chain"></label><label>Price change (US$, minus to reduce)<input id="op-adj" inputmode="decimal" value="${esc(o.adj)}"></label><label>Charged<select id="op-unit">${[['sqm','per m²'],['pc','per blind'],['mH','per metre of height']].map(([k,l])=>`<option value="${k}" ${k===(o.unit||'sqm')?'selected':''}>${l}</option>`).join('')}</select></label><label>Choice list<select id="op-group">${[...GROUPS,'Other'].map(g=>`<option value="${g}" ${g===(o.group||'Other')?'selected':''}>${esc(GL[g]||'Add-on (tick box)')}</option>`).join('')}</select></label><label class="span2">Applies to (blind types, comma-separated, or All)<input id="op-applies" value="${esc(o.applies||'All')}" list="typesL"><datalist id="typesL">${['All',...new Set(S.cat.map(c=>c.type))].map(t=>`<option value="${esc(t)}">`).join('')}</datalist></label><label>Only for style (optional)<input id="op-style" value="${esc(o.style)}" placeholder="e.g. TDBU"></label><label class="full">Notes<input id="op-notes" value="${esc(o.notes)}"></label></div></div>
+  showModal(head('Option',id?o.name:'New option')+`<div class="mb"><div class="grid g4"><label>Name<input id="op-name" value="${esc(o.name)}" placeholder="Steel chain"></label><label>Price change (CAD, minus to reduce)<input id="op-adj" inputmode="decimal" value="${+o.adj?r2(o.adj*fx()):0}" data-o="${+o.adj?r2(o.adj*fx()):0}"></label><label>Charged<select id="op-unit">${[['sqm','per m²'],['pc','per blind'],['mH','per metre of height']].map(([k,l])=>`<option value="${k}" ${k===(o.unit||'sqm')?'selected':''}>${l}</option>`).join('')}</select></label><label>Choice list<select id="op-group">${[...GROUPS,'Other'].map(g=>`<option value="${g}" ${g===(o.group||'Other')?'selected':''}>${esc(GL[g]||'Add-on (tick box)')}</option>`).join('')}</select></label><label class="span2">Applies to (blind types, comma-separated, or All)<input id="op-applies" value="${esc(o.applies||'All')}" list="typesL"><datalist id="typesL">${['All',...new Set(S.cat.map(c=>c.type))].map(t=>`<option value="${esc(t)}">`).join('')}</datalist></label><label>Only for style (optional)<input id="op-style" value="${esc(o.style)}" placeholder="e.g. TDBU"></label><label class="full">Notes<input id="op-notes" value="${esc(o.notes)}"></label></div></div>
   <div class="mf"><span>${id?'<button class="btn danger ghost" data-act="opt-del">Delete</button>':''}</span><div class="acts"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="opt-save">Save option</button></div></div>`);
 }
-async function saveOpt(){const o={id:M.id||uid('op'),name:val('op-name'),adj:num(val('op-adj'))||0,applies:val('op-applies')||'All',group:val('op-group'),unit:val('op-unit')||'sqm',style:val('op-style'),notes:val('op-notes')};if(!o.name){toast('Name the option');return}hideModal();await put('opt',o);toast('Option saved')}
+async function saveOpt(){const ae=$('#op-adj'),old=M.id&&S.opt.find(x=>x.id===M.id);const o={id:M.id||uid('op'),name:val('op-name'),adj:old&&ae.value.trim()===ae.dataset.o?(+old.adj||0):toUsd(num(ae.value)||0),applies:val('op-applies')||'All',group:val('op-group'),unit:val('op-unit')||'sqm',style:val('op-style'),notes:val('op-notes')};if(!o.name){toast('Name the option');return}hideModal();await put('opt',o);toast('Option saved')}
 async function delOpt(){if(!(await ask('Delete this option?','Delete')))return;const id=M.id;hideModal();del('opt',id)}
 
 const csvCell=v=>{v=String(v??'');return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
@@ -294,14 +296,14 @@ function parseImport(t){
   const same=(c,i)=>(c.code||'').toLowerCase()===i.code.toLowerCase()&&(!i.type||i.type==='Other'||c.type===i.type)&&(!i.style||c.style===i.style);const upd=items.filter(i=>i.code&&S.cat.some(c=>same(c,i))).length;
   return{items,upd,cols:Object.keys(idx)};
 }
-function openImport(){M={kind:'imp'};showModal(head('Supplier catalog','Import price sheet')+`<div class="mb"><p class="muted" style="margin-bottom:12px">Copy the rows from your supplier sheet (Excel or Google Sheets) and paste them here, header row first. Columns it understands: <b>type, collection, code, colour, opacity, price</b> (US$ per m²), max width, max height, supplier, notes. Items with a code you already have are updated.</p><textarea id="imp" rows="10" placeholder="type	collection	code	colour	opacity	price"></textarea><p class="calc" id="impP">Nothing pasted yet.</p></div><div class="mf"><span></span><div class="acts"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="cat-doimport">Import</button></div></div>`)}
+function openImport(){M={kind:'imp'};showModal(head('Supplier catalog','Import price sheet')+`<div class="mb"><p class="muted" style="margin-bottom:12px">Copy the rows from your supplier sheet (Excel or Google Sheets) and paste them here, header row first. Columns it understands: <b>type, collection, code, colour, opacity, price</b> (the supplier's US$ per m², as on their sheet; the app shows it in CAD), max width, max height, supplier, notes. Items with a code you already have are updated.</p><textarea id="imp" rows="10" placeholder="type	collection	code	colour	opacity	price"></textarea><p class="calc" id="impP">Nothing pasted yet.</p></div><div class="mf"><span></span><div class="acts"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="cat-doimport">Import</button></div></div>`)}
 function impPreview(){const r=parseImport(val('imp')),e=$('#impP');e.textContent=!r?'Paste a header row and at least one item.':r.err?r.err:`Found ${plural(r.items.length,'item')}: ${r.items.length-r.upd} new, ${r.upd} updates. Columns matched: ${r.cols.join(', ')}.`}
 async function doImport(){
   const r=parseImport(val('imp'));if(!r||r.err||!r.items.length){toast('Nothing to import yet');return}hideModal();
   for(const it of r.items){const ex=it.code&&S.cat.find(c=>(c.code||'').toLowerCase()===it.code.toLowerCase()&&(!it.type||it.type==='Other'||c.type===it.type)&&(!it.style||c.style===it.style));await put('cat',{...(ex||{}),...it,id:ex?ex.id:uid('i')},true)}
   render();toast(`Imported ${plural(r.items.length,'item')}`);
 }
-function exportCat(){saveFile('Supplier catalog.csv',toCsv([['supplier','type','style','collection','code','colour','opacity','size','usd_per_sqm','max_w_mm','max_h_mm','notes'],...S.cat.map(c=>[c.supplier,c.type,c.style,c.collection,c.code,c.colour,c.opacity,c.size,c.price,c.maxW,c.maxH,c.notes])]))}
+function exportCat(){saveFile('Supplier catalog.csv',toCsv([['supplier','type','style','collection','code','colour','opacity','size','usd_per_sqm','cad_per_sqm','max_w_mm','max_h_mm','notes'],...S.cat.map(c=>[c.supplier,c.type,c.style,c.collection,c.code,c.colour,c.opacity,c.size,c.price,hasPrice(c)?r2(c.price*fx()):'',c.maxW,c.maxH,c.notes])]))}
 
 /* ---------- customers ---------- */
 function openCus(id){
@@ -323,7 +325,7 @@ const gIdx=o=>{const i=GROUPS.indexOf(o.group);return i<0?9:i};
 const appliesTo=(x,t)=>!x.applies||x.applies==='All'||String(x.applies).split(',').map(s=>s.trim()).includes(t);
 const optFor=(t,s)=>S.opt.filter(x=>appliesTo(x,t)&&(!x.style||!s||x.style===s));
 const UNIT={sqm:'/m²',pc:'/blind',mH:'/m height'};
-const adjTxt=x=>+x.adj?` (${x.adj>0?'+':''}${(+x.adj).toFixed(2)}${UNIT[x.unit||'sqm']})`:'';
+const adjTxt=x=>+x.adj?` (${sgn(x.adj*fx())}${UNIT[x.unit||'sqm']})`:'';
 const MOUNTS=[['Inside','Inside (−5 mm width)'],['Outside','Outside, exact size'],['Outside+100','Outside, add 100 mm'],['','Not set']];
 const mountLabel=m=>(MOUNTS.find(x=>x[0]===m)||[0,m||''])[1];
 const typeMin=t=>t==='Outdoor zip'?3:(+S.st.minArea||0);
@@ -376,14 +378,14 @@ function lineHtml(l,i){
   ${picker(l)}
   <div class="grid g6" style="margin-top:12px"><label>Width<input data-l="w" inputmode="decimal" value="${esc(l.w)}"></label><label>Height<input data-l="h" inputmode="decimal" value="${esc(l.h)}"></label><label>Unit${sel('unit',[['in','inches'],['ft','feet'],['cm','cm'],['mm','mm']])}</label>
   <label>Qty<input data-l="qty" inputmode="numeric" value="${esc(l.qty)}"></label><label>Mount${sel('mount',MOUNTS)}</label><label>Control${sel('side',[['R','Chain right'],['L','Chain left'],['Motor','Motorized']])}</label>
-  <label class="span3">Other specs (optional)<input data-l="spec" value="${esc(l.spec)}"></label><label>${it?'Override US$/m²':'US$/m²'}<input data-l="rate" inputmode="decimal" value="${esc(l.rate)}" placeholder="${it&&hasPrice(it)?esc(it.price):''}"></label></div>
+  <label class="span3">Other specs (optional)<input data-l="spec" value="${esc(l.spec)}"></label><label>${it?'Override CAD/m²':'CAD/m²'}<input data-l="rateCad" inputmode="decimal" value="${esc(num(l.rateCad)!=null?l.rateCad:num(l.rate)!=null?r2(l.rate*fx()):'')}" placeholder="${it&&hasPrice(it)?r2(it.price*fx()):''}"></label></div>
   <p class="calc" id="lc${i}">${lineCalcText(l)}</p></div>`;
 }
 function lineCalcText(l){
   const c=calcLine(l);if(!c.w||!c.h)return'Enter width and height.';
   const it=c.it,lim=it?[+it.maxW&&c.w>+it.maxW?'over max width '+it.maxW+' mm':'',+it.maxH&&c.h>+it.maxH?'over max height '+it.maxH+' mm':'',+it.minW&&c.w<+it.minW?'under min width '+it.minW+' mm':'',+it.minH&&c.h<+it.minH?'under min height '+it.minH+' mm':'',+it.maxArea&&c.raw>+it.maxArea?'over max area '+it.maxArea+' m²':''].filter(Boolean):[];
   const billed=c.area>c.raw+1e-9?` (billed as ${c.area.toFixed(2)} m² minimum)`:'';
-  return`Production ${c.w} × ${c.h} mm (${inch(c.w)} × ${inch(c.h)}) · ${c.raw.toFixed(2)} m²${billed}${c.qty>1?' × '+c.qty:''} · ${c.rate==null?'<span class="warn">No sheet price: add it in the catalog or type a US$/m² rate</span>':`US$${c.rate.toFixed(2)}/m²${c.perPc?' + US$'+c.perPc.toFixed(2)+'/blind':''} = cost ${usd(c.usd)} (${money(c.usd*fx())})`}${lim.length?` · <span class="warn">Supplier limit: ${lim.join(', ')}. Not covered by warranty.</span>`:''}`;
+  return`Production ${c.w} × ${c.h} mm (${inch(c.w)} × ${inch(c.h)}) · ${c.raw.toFixed(2)} m²${billed}${c.qty>1?' × '+c.qty:''} · ${c.rate==null?'<span class="warn">No sheet price: add it in the catalog or type a CAD/m² rate</span>':`${money(c.rate*fx())}/m²${c.perPc?' + '+money(c.perPc*fx())+'/blind':''} = cost ${money(c.usd*fx())} CAD`}${lim.length?` · <span class="warn">Supplier limit: ${lim.join(', ')}. Not covered by warranty.</span>`:''}`;
 }
 const linesHtml=()=>M.q.lines.map(lineHtml).join('');
 const modeVal=q=>`<label id="modeVal">${q.mode==='fixed'?'Price before GST ($)':q.mode==='profit'?'Target profit ($)':'Markup (%)'}<input data-q="${q.mode}" inputmode="decimal" value="${esc(q[q.mode])}"></label>`;
@@ -421,7 +423,7 @@ function freightEst(L){
 }
 function frHtml(){
   const f=freightEst(totals(M.q).L);if(!f.n)return'<p class="muted">Shipping estimate appears once the windows have sizes.</p>';
-  const b=(v,l)=>`<button class="btn sm" data-act="fr-use" data-id="${v}">${l} US$${v.toFixed(2)}</button>`;
+  const b=(v,l)=>{const c=r2(v*fx());return`<button class="btn sm" data-act="fr-use" data-id="${c}">${l} ${money(c)}</button>`};
   return`<p><b>Shipping estimate</b> <span class="muted">· ${plural(f.n,'blind')} in ${plural(f.cartons,'box','es')} · ${f.kg} kg chargeable (${f.over} oversize)</span></p>
   <div class="acts" style="margin:8px 0">${b(f.express,'Express (UPS)')}${b(f.sea,'Sea (DHL, incl. tax)')}${b(f.air,'Quick air rate')}</div>
   <p class="muted" style="font-size:13px">Tap one to put it in Freight. Uses Hande's weight and freight sheets; their final quote decides.${f.rough.length?' No weight formula for '+esc(f.rough.join(', '))+', so roller weights were used.':''}${f.wide?' Blinds wider than 98" must go by sea in a wooden box.':''}${f.big?' A box is over the courier size limit (length + 2×width + 2×height over 3 m).':''}</p>`;
@@ -434,7 +436,7 @@ function quoteHtml(){
   <label>Status<select data-q="status">${QST.map(s=>`<option ${s===q.status?'selected':''}>${s}</option>`).join('')}</select></label><label>Quote number<input data-q="no" value="${esc(q.no)}" placeholder="Given when you save"></label></div>
   <div id="newcus"></div>
   <h3>Windows</h3><div id="lines">${linesHtml()}</div><button class="btn" data-act="l-add">+ Add window</button>
-  <h3>Pricing</h3><div class="grid g4"><label>Freight (US$)<input data-q="freightUsd" inputmode="decimal" value="${esc(q.freightUsd)}" placeholder="Sea or express"></label><label>Price by${modeSel(q.mode,'data-q="mode"')}</label>${modeVal(q)}<label>Discount shown (%)<input data-q="discount" inputmode="decimal" value="${esc(q.discount)}"></label>
+  <h3>Pricing</h3><div class="grid g4"><label>Freight (CAD)<input data-q="freightCad" inputmode="decimal" value="${esc(num(q.freightCad)!=null?q.freightCad:num(q.freightUsd)!=null?r2(q.freightUsd*fx()):'')}" placeholder="Sea or express"></label><label>Price by${modeSel(q.mode,'data-q="mode"')}</label>${modeVal(q)}<label>Discount shown (%)<input data-q="discount" inputmode="decimal" value="${esc(q.discount)}"></label>
   <label>Installation<select data-q="install">${[['included','Included'],['extra','Add a charge'],['separate','Quoted separately']].map(([k,l])=>`<option value="${k}" ${q.install===k?'selected':''}>${l}</option>`).join('')}</select></label><label>Installation charge ($)<input data-q="installAmt" inputmode="decimal" value="${esc(q.installAmt)}" ${q.install==='extra'?'':'disabled'}></label>
   <label class="span2">Notes printed on the quote<textarea data-q="notes" rows="2">${esc(q.notes)}</textarea></label><label class="full">Internal notes (never printed)<textarea data-q="internal" rows="2">${esc(q.internal)}</textarea></label></div>
   <div class="box" id="frbox" style="margin-top:16px">${frHtml()}</div>
@@ -457,7 +459,7 @@ async function acceptQuote(){
   if(!(await saveQuote(true)))return;const q=M.q;
   if(!(await ask(`Customer accepted ${q.no}? This starts an order you can track.`,'Start order')))return;
   const t=totals(q),{L,...tt}=t,d=today();
-  const o={id:uid('o'),no:q.no,quoteId:q.id,cusId:q.cusId,created:d,quoteDate:q.date,status:'Confirmed',history:[{s:'Confirmed',d,n:'Customer accepted quote '+q.no}],lines:snapLines(t),t:tt,payments:[],invoiceNo:'',invoiceDate:'',sup:{name:S.st.supplier||'',ref:'',costUsd:'',freightUsd:q.freightUsd||'',method:'Sea',tracking:'',eta:''},notes:q.notes||'',internal:q.internal||''};
+  const o={id:uid('o'),no:q.no,quoteId:q.id,cusId:q.cusId,created:d,quoteDate:q.date,status:'Confirmed',history:[{s:'Confirmed',d,n:'Customer accepted quote '+q.no}],lines:snapLines(t),t:tt,payments:[],invoiceNo:'',invoiceDate:'',sup:{name:S.st.supplier||'',ref:'',costCad:'',freightCad:tt.freightUsd?String(r2(tt.freightUsd*tt.fx)):'',method:'Sea',tracking:'',eta:''},notes:q.notes||'',internal:q.internal||''};
   await put('ord',o,true);q.status='Accepted';q.orderId=o.id;await put('quo',q);M.dirty=false;openOrder(o.id);toast('Order started');
 }
 function quoteEmail(q){
@@ -561,17 +563,17 @@ function orderHtmlOp(o){
   <div class="mf"><span class="muted">Only the admin can change an order.</span><div class="acts"><button class="btn" data-act="close">Close</button></div></div>`;
 }
 function orderHtml(o){
-  const c=CUS(o.cusId)||{},paid=paidOf(o),b=bal(o),i=OST.indexOf(o.status),next=OST[i+1],s=o.sup||{},pr=profitOf(o),cx=o.status==='Cancelled';
+  const c=CUS(o.cusId)||{},paid=paidOf(o),b=bal(o),i=OST.indexOf(o.status),next=OST[i+1],sc=supCad(o),s={...(o.sup||{}),costCad:sc.c??'',freightCad:sc.f??''},pr=profitOf(o),cx=o.status==='Cancelled';
   const f=(k,l,a='')=>`<label>${l}<input id="su-${k}" value="${esc(s[k])}" ${a}></label>`;
   return head('Order '+o.no,c.name||'No customer',`Started ${fd(o.created)}${o.invoiceNo?' · Invoice #'+o.invoiceNo:''}`)+`<div class="mb">
-  <div class="kv"><div><span>Total</span><b>${money(o.t.total)}</b></div><div><span>Paid</span><b>${money(paid)}</b></div><div><span>Balance</span><b class="${b>0?'warn':''}">${money(b)}</b></div><div><span>${pr.actual?'Profit (actual cost)':'Profit (estimate)'}</span><b>${money(pr.v)}</b></div></div>
+  <div class="kv"><div><span>Total</span><b>${money(o.t.total)}</b></div><div><span>Paid</span><b>${money(paid)}</b></div><div><span>Balance</span><b class="${b>0?'warn':''}">${money(b)}</b></div><div><span>${pr.actual?(pr.noFr?'Profit (before freight)':'Profit (actual cost)'):'Profit (estimate)'}</span><b>${money(pr.v)}</b></div></div>
   ${cx?'<p class="pill bad">Cancelled</p>':`<ol class="steps">${OST.map((st,j)=>`<li class="${j<i?'done':j===i?'cur':''}"><button data-act="o-set" data-id="${esc(st)}" aria-pressed="${j===i}">${esc(st)}</button></li>`).join('')}</ol>
   <div class="upd"><input id="o-note" placeholder="Note (optional): PI number, tracking, install date…" aria-label="Status note"><input type="date" id="o-date" value="${today()}" aria-label="Date"><button class="btn pri" data-act="o-next" ${next?'':'disabled'}>${next?'Mark: '+esc(next):'Order closed'}</button></div>`}
   <h3>History</h3><ul class="hist">${(o.history||[]).slice().reverse().map(h=>`<li><time>${fd(h.d)}</time><b>${esc(h.s)}</b>${h.n?' · '+esc(h.n):''}</li>`).join('')}</ul>
   <div class="two"><div><h3>Payments</h3>${(o.payments||[]).length?`<table><tbody>${o.payments.map((p,j)=>`<tr><td class="nw">${fd(p.date)}</td><td>${esc(p.method)}${p.note?'<br><span class="muted">'+esc(p.note)+'</span>':''}</td><td class="num">${money(+p.amount)}</td><td class="num"><button class="btn sm ghost" data-act="o-paydel" data-id="${j}" aria-label="Remove payment">×</button></td></tr>`).join('')}</tbody></table>`:'<p class="muted">No payments yet.</p>'}
   <div class="grid g3 box" style="margin-top:12px"><label>Amount ($)<input id="pa-amt" inputmode="decimal" placeholder="${b>0?b.toFixed(2):''}"></label><label>Date<input id="pa-date" type="date" value="${today()}"></label><label>Method<select id="pa-m">${PAYM.map(m=>`<option>${m}</option>`).join('')}</select></label><label class="span2">Note<input id="pa-note" placeholder="Advance, balance…"></label><button class="btn pri" style="align-self:end" data-act="o-pay">Add payment</button></div></div>
   <div><h3>Invoice</h3>${o.invoiceNo?`<p>Invoice <b>#${esc(o.invoiceNo)}</b> issued ${fd(o.invoiceDate)}.</p><div class="acts" style="margin-top:10px"><button class="btn pri" data-act="o-invpdf">Invoice PDF</button></div>`:`<p class="muted">Next invoice number is #${esc(S.cnt.invoice)}.</p><div class="acts" style="margin-top:10px"><button class="btn pri" data-act="o-inv">Create invoice</button></div>`}
-  <h3>Supplier</h3><div class="grid g3">${f('name','Supplier')}${f('ref','PI / order number')}${f('costUsd','Blinds cost (US$)','inputmode="decimal"')}${f('freightUsd','Freight (US$)','inputmode="decimal"')}<label>Shipping<select id="su-method">${['Sea','Express','Air','Truck','Pickup'].map(m=>`<option ${m===s.method?'selected':''}>${m}</option>`).join('')}</select></label>${f('eta','ETA','type="date"')}<label class="span2">Tracking number${`<input id="su-tracking" value="${esc(s.tracking)}">`}</label><button class="btn" style="align-self:end" data-act="o-sup">Save supplier details</button></div></div></div>
+  <h3>Supplier</h3><div class="grid g3">${f('name','Supplier')}${f('ref','PI / order number')}${f('costCad','Blinds cost (CAD)',`inputmode="decimal" placeholder="Hande US$ × ${fx().toFixed(2)}"`)}${f('freightCad','Freight (CAD)','inputmode="decimal" placeholder="Not entered"')}<label>Shipping<select id="su-method">${['Sea','Express','Air','Truck','Pickup'].map(m=>`<option ${m===s.method?'selected':''}>${m}</option>`).join('')}</select></label>${f('eta','ETA','type="date"')}<label class="span2">Tracking number${`<input id="su-tracking" value="${esc(s.tracking)}">`}</label><button class="btn" style="align-self:end" data-act="o-sup">Save supplier details</button></div></div></div>
   <h3>Blinds on this order</h3><table class="stack"><thead><tr><th>Room</th><th>Product</th><th>Production size</th><th>Mount / control</th><th class="num">Qty</th></tr></thead><tbody>${o.lines.map(l=>`<tr><td><b>${esc(l.room||'—')}</b></td><td>${esc(l.label)}${l.spec?'<br><span class="muted">'+esc(l.spec)+'</span>':''}${(l.opts||[]).length?'<br><span class="muted">'+esc(l.opts.join(', '))+'</span>':''}</td><td class="nw">${l.w&&l.h?`${l.w} × ${l.h} mm<br><span class="muted">${inch(l.w)} × ${inch(l.h)}</span>`:'<span class="warn">Size to confirm</span>'}</td><td>${esc([mountLabel(l.mount),l.side==='Motor'?'Motorized':l.side?'Chain '+l.side:''].filter(Boolean).join(' · '))}</td><td class="num">${esc(l.qty)}</td></tr>`).join('')}</tbody></table>
   ${o.internal?`<h3>Internal notes</h3><p class="muted" style="white-space:pre-wrap">${esc(o.internal)}</p>`:''}<p style="margin-top:28px">${cx?(isAdmin()?'<button class="btn ghost danger" data-act="o-del">Delete this order</button>':''):'<button class="btn ghost danger" data-act="o-cancel">Cancel this order</button>'}</p></div>
   <div class="mf"><span class="muted">${esc(plural(o.lines.reduce((s,l)=>s+(+l.qty||1),0),'blind'))}</span><div class="acts"><button class="btn" data-act="o-csv">Supplier order sheet</button><button class="btn" data-act="o-qpdf">Quote PDF</button>${o.quoteId&&S.quo.some(q=>q.id===o.quoteId)?`<button class="btn" data-act="q-open" data-id="${esc(o.quoteId)}">Open quote</button>`:''}</div></div>`;
@@ -580,7 +582,7 @@ const curO=()=>clone(S.ord.find(x=>x.id===M.id));
 async function setStatus(s){const o=curO();if(!o||o.status===s)return;o.status=s;o.history=[...(o.history||[]),{s,d:val('o-date')||today(),n:val('o-note')}];await put('ord',o,true);openOrder(o.id);render();toast('Status: '+s)}
 async function addPay(){const a=num(val('pa-amt'));if(!a){toast('Enter an amount');return}const o=curO();o.payments=[...(o.payments||[]),{date:val('pa-date')||today(),amount:r2(a),method:val('pa-m'),note:val('pa-note')}];await put('ord',o,true);openOrder(o.id);render();toast('Payment added')}
 async function delPay(j){if(!(await ask('Remove this payment?','Remove')))return;const o=curO();o.payments.splice(j,1);await put('ord',o,true);openOrder(o.id);render()}
-async function saveSup(){const o=curO();o.sup={...(o.sup||{})};for(const k of['name','ref','costUsd','freightUsd','method','tracking','eta'])o.sup[k]=val('su-'+k);await put('ord',o,true);openOrder(o.id);render();toast('Supplier details saved')}
+async function saveSup(){const o=curO();o.sup={...(o.sup||{})};for(const k of['name','ref','costCad','freightCad','method','tracking','eta'])o.sup[k]=val('su-'+k);delete o.sup.costUsd;delete o.sup.freightUsd;await put('ord',o,true);openOrder(o.id);render();toast('Supplier details saved')}
 async function makeInvoice(){let n=await nextNo('invoice');if(n==null)return;while(S.ord.some(x=>String(x.invoiceNo)===String(n)))n=await nextNo('invoice');const o=curO();o.invoiceNo=String(n);o.invoiceDate=today();await put('ord',o,true);openOrder(o.id);toast('Invoice #'+n+' created')}
 async function cancelOrder(){if(!(await ask('Cancel order '+curO().no+'? You can still see it under Cancelled.','Cancel order')))return;await setStatus('Cancelled')}
 async function delOrder(){if(!(await ask('Delete this order for good?','Delete')))return;const id=M.id;hideModal();del('ord',id)}
@@ -658,7 +660,7 @@ const ACT={close:()=>closeModal(),go:v=>{location.hash=v},
 'v-wadd':()=>{const W=M.v.windows;W.push(newWin(W[W.length-1]));$('#wins').innerHTML=winsHtml();touch();const r=document.querySelectorAll('#wins .room');r[r.length-1].focus()},
 'v-wdup':i=>{const W=M.v.windows;W.splice(+i+1,0,{...clone(W[+i]),wid:uid('w'),room:''});$('#wins').innerHTML=winsHtml();touch()},
 'v-wdel':async i=>{if(M.v.windows.length<2){toast('Keep at least one window');return}if(!(await ask('Remove window '+(+i+1)+'?','Remove')))return;M.v.windows.splice(+i,1);$('#wins').innerHTML=winsHtml();touch()},
-'c-new':()=>openCus(),'c-open':id=>openCus(id),'c-save':saveCus,'c-del':delCus,'fr-use':v=>{if(M.kind!=='quote')return;M.q.freightUsd=String(v);M.dirty=true;const i=$('[data-q=freightUsd]');if(i)i.value=v;updSum();toast('Freight set to US$'+v)},'st-save':saveSetup,'st-backup':backup,'pw-save':savePw,'sign-out':async()=>{await sb.auth.signOut();ME=null;if(live)sb.removeChannel(live);live=null;showLogin()}};
+'c-new':()=>openCus(),'c-open':id=>openCus(id),'c-save':saveCus,'c-del':delCus,'fr-use':v=>{if(M.kind!=='quote')return;M.q.freightCad=String(v);M.q.freightUsd='';M.dirty=true;const i=$('[data-q=freightCad]');if(i)i.value=v;updSum();toast('Freight set to '+money(+v)+' CAD')},'st-save':saveSetup,'st-backup':backup,'pw-save':savePw,'sign-out':async()=>{await sb.auth.signOut();ME=null;if(live)sb.removeChannel(live);live=null;showLogin()}};
 const ADMIN_ONLY=new Set(['cat-new','cat-edit','cat-save','cat-del','cat-import','cat-doimport','cat-export','opt-new','opt-edit','opt-save','opt-del','q-new','q-open','q-save','q-pdf','q-copy','q-accept','q-del','v-quote','o-next','o-set','o-pay','o-paydel','o-inv','o-invpdf','o-qpdf','o-csv','o-sup','o-cancel','o-del','c-del','st-save','st-backup']);
 document.addEventListener('click',e=>{const a=e.target.closest('[data-act]');if(!a||a.disabled)return;if(ADMIN_ONLY.has(a.dataset.act)&&!isAdmin()){e.preventDefault();toast('Only the admin can do this.');return}const f=ACT[a.dataset.act];if(f){e.preventDefault();f(a.dataset.id)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#modal').hidden&&$('#ask').hidden)closeModal();if(e.key==='Enter'&&e.target.matches('tr[data-act]'))e.target.click()});
@@ -668,18 +670,18 @@ document.addEventListener('input',e=>{
   if(id==='catQ'){U.catQ=el.value;U.catN=150;$('#catList').innerHTML=catRows();return}
   if(id==='qQ'){U.qQ=el.value;$('#qList').innerHTML=qRows();return}
   if(id==='cQ'){U.cQ=el.value;$('#cList').innerHTML=cRows();return}
-  if(id==='ci-price'){ciCad();return}
+  if(id==='ci-pcad'){ciCad();return}
   if(id==='imp'){impPreview();return}
   if(M.kind==='visit'){visInput(el);return}
   if(M.kind!=='quote')return;const q=M.q;
-  if(el.dataset.q){const k=el.dataset.q;q[k]=el.value;M.dirty=true;
+  if(el.dataset.q){const k=el.dataset.q;q[k]=el.value;M.dirty=true;if(k==='freightCad')q.freightUsd='';
     if(k==='mode')$('#modeVal').outerHTML=modeVal(q);
     if(k==='install'){const ia=$('[data-q=installAmt]');ia.disabled=el.value!=='extra'}
     if(k==='cusId'||k==='date'){if(k==='date'&&q.isNew)q.valid=addDays(el.value||today(),+S.st.validDays||30),$('[data-q=valid]').value=q.valid}
     updSum();return}
   const line=el.closest('.line');if(!line)return;const i=+line.dataset.i,l=q.lines[i];M.dirty=true;
   const pr=pickInput(l,el);if(pr!==null){if(pr)line.outerHTML=lineHtml(l,i);else $('#lc'+i).innerHTML=lineCalcText(l);updSum();return}
-  if(el.dataset.l)l[el.dataset.l]=el.value;
+  if(el.dataset.l){l[el.dataset.l]=el.value;if(el.dataset.l==='rateCad')l.rate=''}
   $('#lc'+i).innerHTML=lineCalcText(l);updSum();
 });
 addEventListener('hashchange',route);
