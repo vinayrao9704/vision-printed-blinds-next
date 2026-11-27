@@ -14,10 +14,10 @@ const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4)
 const addDays=(iso,n)=>{const d=new Date(iso+'T12:00:00');d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)};
 const fd=iso=>iso?new Date(iso+'T12:00:00').toLocaleDateString('en-CA',{month:'short',day:'numeric',year:'numeric'}):'—';
 const clone=o=>JSON.parse(JSON.stringify(o));
-const plural=(n,w)=>n+' '+w+(n===1?'':'s');
+const plural=(n,w,es)=>n+' '+w+(n===1?'':(es||'s'));
 const inch=mm=>{if(!mm)return '';let t=mm/25.4,w=Math.floor(t),f=Math.round((t-w)*16);if(f===16){w++;f=0}let n=f,d=16;while(n&&n%2===0){n/=2;d/=2}return w+(f?' '+n+'/'+d:'')+'"'};
 
-const DEF={company:'Vision Printed Blinds',tagline:'Print. Cover. Transform.',city:'Edmonton, Alberta',phone:'+1 438-866-6867',email:'info@visionprintedblinds.com',web:'visionprintedblinds.ca',signer:'Vinay Rao, Operations Manager',gstNo:'',supplier:'Hande',fx:1.40,gst:5,validDays:30,insideDeduct:5,minArea:0,defDiscount:30,defMode:'markup',defProfit:300,defMarkup:100,nextQuote:724,nextInvoice:4826155,
+const DEF={company:'Vision Printed Blinds',tagline:'Print. Cover. Transform.',city:'Edmonton, Alberta',phone:'+1 438-866-6867',email:'info@visionprintedblinds.com',web:'visionprintedblinds.ca',signer:'Vinay Rao, Operations Manager',gstNo:'',supplier:'Hande',fx:1.40,gst:5,validDays:30,insideDeduct:5,minArea:1,expRate:75,seaRate:25,expOver:240,seaOver:180,expFx:6.7,seaFx:6.8,overLen:120,volDiv:5000,defDiscount:30,defMode:'markup',defProfit:300,defMarkup:100,nextQuote:724,nextInvoice:4826155,
 terms:'5-year warranty on parts and fabric for all blinds.\nAll prices in CAD.',
 invTerms:'Balance due on completion of installation.\n5-year warranty on parts and fabric for all blinds.\nThank you for choosing Vision Printed Blinds.'};
 const OST=['Confirmed','Ordered from supplier','In production','Shipped','Arrived','Install booked','Installed','Closed'];
@@ -27,7 +27,7 @@ const UNITS={in:25.4,ft:304.8,cm:10,mm:1};
 const PAYM=['e-Transfer','Cash','Card','Cheque','Other'];
 const COLS={cat:'catalog',opt:'options',cus:'customers',quo:'quotes',ord:'orders',vis:'visits'};
 const S={st:{...DEF},cat:[],opt:[],cus:[],quo:[],ord:[],vis:[]};
-const U={catQ:'',catT:'All',qF:'Open',qQ:'',oF:'Active',cQ:''};
+const U={catN:150,catQ:'',catT:'All',qF:'Open',qQ:'',oF:'Active',cQ:''};
 let M={kind:null},view='home';
 
 const I=p=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -51,12 +51,13 @@ function initials(c){const s=((c&&(c.company||c.name))||'XX').replace(/[^A-Za-z 
 function calcLine(l){
   const st=S.st,f=UNITS[l.unit]||25.4;let w=(meas(l.w)||0)*f,h=(meas(l.h)||0)*f;
   if(w&&l.mount==='Inside')w-=(+st.insideDeduct||0);
+  if(w&&h&&l.mount==='Outside+100'){w+=100;h+=100}
   w=Math.max(0,Math.round(w));h=Math.round(h);
-  const raw=w*h/1e6,area=raw?Math.max(raw,+st.minArea||0):0,it=ITEM(l.itemId);
+  const it=ITEM(l.itemId),ty=it?it.type:(l.type||''),raw=w*h/1e6,area=raw?Math.max(raw,typeMin(ty)):0;
   const base=num(l.rate)!=null?num(l.rate):(hasPrice(it)?+it.price:null);
-  const adj=(l.opts||[]).reduce((s,o)=>{const x=S.opt.find(p=>p.id===o);return s+(x?+x.adj||0:0)},0);
+  let adj=0,perPc=0;(l.opts||[]).forEach(o=>{const x=S.opt.find(p=>p.id===o);if(!x)return;const a=+x.adj||0;if(x.unit==='pc')perPc+=a;else if(x.unit==='mH')perPc+=a*h/1000;else adj+=a});
   const rate=base==null?null:base+adj,qty=Math.max(1,parseInt(l.qty)||1);
-  return{w,h,area,rate,qty,usd:rate==null||!area?null:area*rate*qty,label:it?itemLabel(it):[l.type,l.custom||'Custom item'].filter(Boolean).join(' · '),pdfLabel:it?itemLabel(it,' - '):[l.type,l.custom||'Custom item'].filter(Boolean).join(' - '),type:it?it.type:(l.type||''),it};
+  return{w,h,raw,area,rate,perPc,qty,usd:rate==null||!area?null:(area*rate+perPc)*qty,label:it?itemLabel(it):[l.type,l.custom||'Custom item'].filter(Boolean).join(' · '),pdfLabel:it?itemLabel(it,' - '):[l.type,l.custom||'Custom item'].filter(Boolean).join(' - '),type:it?it.type:(l.type||''),it};
 }
 function totals(q){
   const st=S.st,L=q.lines.map(l=>({...l,...calcLine(l)}));
@@ -188,9 +189,10 @@ function vHome(){
 
 function catRows(){
   const q=U.catQ.toLowerCase(),x=fx();
-  const L=S.cat.filter(c=>(U.catT==='All'||c.type===U.catT)&&(!q||[c.code,c.collection,c.colour,c.type,c.opacity,c.supplier].join(' ').toLowerCase().includes(q))).sort((a,b)=>(a.type||'').localeCompare(b.type||'')||(a.collection||'').localeCompare(b.collection||''));
+  const L=S.cat.filter(c=>(U.catT==='All'||c.type===U.catT)&&(!q||[c.code,c.collection,c.colour,c.type,c.style,c.opacity,c.size,c.supplier].join(' ').toLowerCase().includes(q))).sort((a,b)=>(a.type||'').localeCompare(b.type||'')||(a.collection||'').localeCompare(b.collection||''));
   if(!L.length)return`<div class="empty">${S.cat.length?'No items match.':'No supplier items yet. Add one, or import your supplier price sheet.'}</div>`;
-  return`<table class="stack"><thead><tr><th>Product</th><th>Code</th><th>Colour</th><th>Light</th>${isAdmin()?'<th class="num">US$/m²</th><th class="num">CAD/sq ft</th>':''}<th>Supplier</th></tr></thead><tbody>${L.map(c=>`<tr ${isAdmin()?`data-act="cat-edit" data-id="${esc(c.id)}" tabindex="0"`:''}><td><b>${esc(c.collection||'—')}</b><br><span class="muted">${esc(c.type)}</span></td><td class="nw">${esc(c.code)}</td><td>${esc(c.colour)}</td><td>${esc(c.opacity)}</td>${isAdmin()?`<td class="num">${hasPrice(c)?(+c.price).toFixed(2):'<span class="warn">Needs price</span>'}</td><td class="num">${hasPrice(c)?money(c.price*x/10.7639):''}</td>`:''}<td>${esc(c.supplier)}</td></tr>`).join('')}</tbody></table>`;
+  const total=L.length;L.splice(U.catN||150);
+  return`<table class="stack"><thead><tr><th>Product</th><th>Code</th><th>Colour</th><th>Light</th>${isAdmin()?'<th class="num">US$/m²</th><th class="num">CAD/sq ft</th>':''}<th>Supplier</th></tr></thead><tbody>${L.map(c=>`<tr ${isAdmin()?`data-act="cat-edit" data-id="${esc(c.id)}" tabindex="0"`:''}><td><b>${esc(c.collection||'—')}</b><br><span class="muted">${esc([c.type,c.style,c.size].filter(Boolean).join(' · '))}</span></td><td class="nw">${esc(c.code)}</td><td>${esc(c.colour)}</td><td>${esc(c.opacity)}</td>${isAdmin()?`<td class="num">${hasPrice(c)?(+c.price).toFixed(2):'<span class="warn">Needs price</span>'}</td><td class="num">${hasPrice(c)?money(c.price*x/10.7639):''}</td>`:''}<td>${esc(c.supplier)}</td></tr>`).join('')}</tbody></table>${total>L.length?`<p class="muted" style="margin-top:12px">Showing ${L.length} of ${total}. Search or pick a type to narrow it down, or <button class="btn sm" data-act="cat-more">show more</button></p>`:''}`;
 }
 function vCatalog(){
   const types=['All',...new Set(S.cat.map(c=>c.type).filter(Boolean))];
@@ -198,7 +200,7 @@ function vCatalog(){
   <div class="tools"><input id="catQ" type="search" placeholder="Search code, collection, colour" value="${esc(U.catQ)}" aria-label="Search catalog"><div class="chips">${types.map(t=>`<button class="chip ${U.catT===t?'on':''}" data-act="f-type" data-id="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
   <div id="catList">${catRows()}</div>
   <div class="vh" style="margin-top:36px"><div><h2>Options and add-ons</h2><p class="sub">Headrails, bottom rails and chains are offered as choices on each window. Add-ons show as tick boxes.${isAdmin()?' Any US$/m² amount is added to the fabric rate.':''}</p></div>${isAdmin()?'<button class="btn" data-act="opt-new">Add option</button>':''}</div>
-  ${S.opt.length?`<table class="stack" style="margin-top:12px"><thead><tr><th>Option</th><th>Choice</th><th>Applies to</th>${isAdmin()?'<th class="num">US$/m²</th><th>Notes</th>':''}</tr></thead><tbody>${S.opt.slice().sort((a,b)=>gIdx(a)-gIdx(b)||(a.applies||'').localeCompare(b.applies||'')||(a.name||'').localeCompare(b.name||'')).map(o=>`<tr ${isAdmin()?`data-act="opt-edit" data-id="${esc(o.id)}" tabindex="0"`:''}><td><b>${esc(o.name)}</b></td><td>${esc(GL[o.group]||'Add-on')}</td><td>${esc(o.applies||'All')}</td>${isAdmin()?`<td class="num">${(+o.adj||0)>=0?'+':''}${(+o.adj||0).toFixed(2)}</td><td class="muted">${esc(o.notes)}</td>`:''}</tr>`).join('')}</tbody></table>`:'<div class="empty" style="margin-top:12px">No options yet.</div>'}
+  ${S.opt.length?`<table class="stack" style="margin-top:12px"><thead><tr><th>Option</th><th>Choice</th><th>Applies to</th>${isAdmin()?'<th class="num">US$</th><th>Notes</th>':''}</tr></thead><tbody>${S.opt.slice().sort((a,b)=>gIdx(a)-gIdx(b)||(a.applies||'').localeCompare(b.applies||'')||(a.name||'').localeCompare(b.name||'')).map(o=>`<tr ${isAdmin()?`data-act="opt-edit" data-id="${esc(o.id)}" tabindex="0"`:''}><td><b>${esc(o.name)}</b></td><td>${esc(GL[o.group]||'Add-on')}</td><td>${esc(o.applies||'All')}</td>${isAdmin()?`<td class="num">${(+o.adj||0)>=0?'+':''}${(+o.adj||0).toFixed(2)}${UNIT[o.unit||'sqm']}</td><td class="muted">${esc(o.notes)}</td>`:''}</tr>`).join('')}</tbody></table>`:'<div class="empty" style="margin-top:12px">No options yet.</div>'}
   </div></section>`;
 }
 
@@ -230,7 +232,8 @@ function cRows(){
 function vCustomers(){return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Customers</h1><p class="sub">Contacts, their quotes and what they still owe.</p></div><button class="btn pri" data-act="c-new">Add customer</button></div><div class="tools"><input id="cQ" type="search" placeholder="Search name, phone, address" value="${esc(U.cQ)}" aria-label="Search customers"></div><div id="cList">${cRows()}</div></div></section>`}
 
 const SF=[['Business details',[['company','Business name'],['tagline','Tagline'],['city','City / region'],['phone','Phone'],['email','Email'],['web','Website'],['signer','Signature line'],['gstNo','GST number (optional)']]],
-['Pricing',[['supplier','Main supplier'],['fx','US$ to CAD rate','n'],['gst','GST %','n'],['validDays','Quote valid for (days)','n'],['insideDeduct','Inside-mount width deduction (mm)','n'],['minArea','Minimum billed area per blind (m²)','n'],['defMode','Default pricing','mode'],['defMarkup','Default markup on cost (%)','n'],['defProfit','Default target profit ($)','n'],['defDiscount','Default discount shown (%)','n']]],
+['Shipping estimate (from Hande)',[['expRate','Express rate (CNY per kg)','n'],['expOver','Express oversize fee (CNY per box)','n'],['expFx','Express CNY per US$','n'],['seaRate','Sea rate (CNY per kg)','n'],['seaOver','Sea oversize fee (CNY per box)','n'],['seaFx','Sea CNY per US$','n'],['overLen','Oversize box length over (cm)','n'],['volDiv','Volume weight divisor','n']]],
+['Pricing',[['supplier','Main supplier'],['fx','US$ to CAD rate','n'],['gst','GST %','n'],['validDays','Quote valid for (days)','n'],['insideDeduct','Inside-mount width deduction (mm)','n'],['minArea','Minimum billed area per blind (m²; zip screens 3)','n'],['defMode','Default pricing','mode'],['defMarkup','Default markup on cost (%)','n'],['defProfit','Default target profit ($)','n'],['defDiscount','Default discount shown (%)','n']]],
 ];
 const modeSel=(v,attr)=>`<select ${attr}>${[['markup','Markup on cost (%)'],['profit','Target profit ($)'],['fixed','Fixed price before GST']].map(([k,l])=>`<option value="${k}" ${v===k?'selected':''}>${l}</option>`).join('')}</select>`;
 function vSetup(){
@@ -257,48 +260,48 @@ function openCat(id){
   const f=(k,l,a='')=>`<label>${l}<input id="ci-${k}" value="${esc(c[k])}" ${a}></label>`;
   showModal(head('Supplier catalog',id?(c.collection||c.code||'Item'):'New item')+`<div class="mb"><div class="grid g3">
   ${f('supplier','Supplier')}<label>Product type<select id="ci-type">${[...new Set([...TYPES,c.type].filter(Boolean))].map(t=>`<option ${t===c.type?'selected':''}>${esc(t)}</option>`).join('')}</select></label>${f('collection','Collection / fabric')}
-  ${f('code','Item code')}${f('colour','Colour')}${f('opacity','Light control (blackout, 3%…)')}
-  ${f('price','Sheet price (US$ per m²)','inputmode="decimal"')}${f('maxW','Max width (mm)','inputmode="numeric"')}${f('maxH','Max height (mm)','inputmode="numeric"')}
+  ${f('style','Style (Bottom up, TDBU…)')}${f('code','Item code')}${f('colour','Colour')}${f('opacity','Light control (blackout, 3%…)')}${f('size','Size (vane / cell)')}
+  ${f('price','Sheet price (US$ per m²)','inputmode="decimal"')}${f('minW','Min width (mm)','inputmode="numeric"')}${f('maxW','Max width (mm)','inputmode="numeric"')}${f('minH','Min height (mm)','inputmode="numeric"')}${f('maxH','Max height (mm)','inputmode="numeric"')}${f('maxArea','Max area (m²)','inputmode="decimal"')}
   <label class="full">Notes<textarea id="ci-notes" rows="2">${esc(c.notes)}</textarea></label></div><p class="calc" id="ciCad"></p></div>
   <div class="mf"><span>${id?`<button class="btn danger ghost" data-act="cat-del">Delete item</button>`:''}</span><div class="acts"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="cat-save">Save item</button></div></div>`);
   ciCad();
 }
 function ciCad(){const p=num(val('ci-price')),e=$('#ciCad');if(e)e.textContent=p==null?'No price yet: quotes using this item will not show a cost.':`= ${money(p*fx())} CAD per m² · ${money(p*fx()/10.7639)} CAD per sq ft`}
 async function saveCat(){
-  const o={id:M.id||uid('i')};for(const k of['supplier','type','collection','code','colour','opacity','notes'])o[k]=val('ci-'+k);
-  const p=num(val('ci-price'));o.price=p==null?'':p;o.maxW=num(val('ci-maxW'))||'';o.maxH=num(val('ci-maxH'))||'';
+  const o={id:M.id||uid('i')};Object.assign(o,clone(M.id?ITEM(M.id)||{}:{}),{id:o.id});for(const k of['supplier','type','style','collection','code','colour','opacity','size','notes'])o[k]=val('ci-'+k);
+  const p=num(val('ci-price'));o.price=p==null?'':p;for(const k of['minW','maxW','minH','maxH','maxArea'])o[k]=num(val('ci-'+k))||'';
   if(!o.code&&!o.collection){toast('Add a code or collection');return}
   hideModal();await put('cat',o);toast('Item saved');
 }
 async function delCat(){const used=S.quo.some(q=>q.lines.some(l=>l.itemId===M.id));if(!(await ask(used?'This item is on some quotes. Those lines will lose their price. Delete anyway?':'Delete this item?','Delete')))return;const id=M.id;hideModal();del('cat',id)}
 function openOpt(id){
   const o=id?S.opt.find(x=>x.id===id):{applies:'All',adj:0,group:'Other'};M={kind:'opt',id:id||null};
-  showModal(head('Option',id?o.name:'New option')+`<div class="mb"><div class="grid g4"><label>Name<input id="op-name" value="${esc(o.name)}" placeholder="Steel chain"></label><label>Adds US$/m² (use minus to reduce)<input id="op-adj" inputmode="decimal" value="${esc(o.adj)}"></label><label>Choice list<select id="op-group">${[...GROUPS,'Other'].map(g=>`<option value="${g}" ${g===(o.group||'Other')?'selected':''}>${esc(GL[g]||'Add-on (tick box)')}</option>`).join('')}</select></label><label>Applies to<select id="op-applies">${['All',...TYPES].map(t=>`<option ${t===(o.applies||'All')?'selected':''}>${esc(t)}</option>`).join('')}</select></label><label class="full">Notes<input id="op-notes" value="${esc(o.notes)}"></label></div></div>
+  showModal(head('Option',id?o.name:'New option')+`<div class="mb"><div class="grid g4"><label>Name<input id="op-name" value="${esc(o.name)}" placeholder="Steel chain"></label><label>Price change (US$, minus to reduce)<input id="op-adj" inputmode="decimal" value="${esc(o.adj)}"></label><label>Charged<select id="op-unit">${[['sqm','per m²'],['pc','per blind'],['mH','per metre of height']].map(([k,l])=>`<option value="${k}" ${k===(o.unit||'sqm')?'selected':''}>${l}</option>`).join('')}</select></label><label>Choice list<select id="op-group">${[...GROUPS,'Other'].map(g=>`<option value="${g}" ${g===(o.group||'Other')?'selected':''}>${esc(GL[g]||'Add-on (tick box)')}</option>`).join('')}</select></label><label class="span2">Applies to (blind types, comma-separated, or All)<input id="op-applies" value="${esc(o.applies||'All')}" list="typesL"><datalist id="typesL">${['All',...new Set(S.cat.map(c=>c.type))].map(t=>`<option value="${esc(t)}">`).join('')}</datalist></label><label>Only for style (optional)<input id="op-style" value="${esc(o.style)}" placeholder="e.g. TDBU"></label><label class="full">Notes<input id="op-notes" value="${esc(o.notes)}"></label></div></div>
   <div class="mf"><span>${id?'<button class="btn danger ghost" data-act="opt-del">Delete</button>':''}</span><div class="acts"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="opt-save">Save option</button></div></div>`);
 }
-async function saveOpt(){const o={id:M.id||uid('op'),name:val('op-name'),adj:num(val('op-adj'))||0,applies:val('op-applies'),group:val('op-group'),notes:val('op-notes')};if(!o.name){toast('Name the option');return}hideModal();await put('opt',o);toast('Option saved')}
+async function saveOpt(){const o={id:M.id||uid('op'),name:val('op-name'),adj:num(val('op-adj'))||0,applies:val('op-applies')||'All',group:val('op-group'),unit:val('op-unit')||'sqm',style:val('op-style'),notes:val('op-notes')};if(!o.name){toast('Name the option');return}hideModal();await put('opt',o);toast('Option saved')}
 async function delOpt(){if(!(await ask('Delete this option?','Delete')))return;const id=M.id;hideModal();del('opt',id)}
 
 const csvCell=v=>{v=String(v??'');return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
 const toCsv=rows=>rows.map(r=>r.map(csvCell).join(',')).join('\r\n');
 function parseCsv(t){const rows=[];let r=[],c='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}else if(ch==='"')q=true;else if(ch===','||ch==='\t'){r.push(c);c=''}else if(ch==='\n'){r.push(c);rows.push(r);r=[];c=''}else if(ch!=='\r')c+=ch}r.push(c);rows.push(r);return rows.filter(x=>x.some(y=>y.trim()))}
-const MAP=[['code',/^(code|sku|item ?code|item|fabric ?code|model|item no)$/],['collection',/^(collection|series|fabric|range|name)$/],['type',/^(type|product|product ?type|category)$/],['colour',/^(colou?r|colou?r ?name)$/],['opacity',/^(opacity|openness|light|light ?control)$/],['maxW',/max.?w/],['maxH',/max.?h/],['price',/(price|usd|cost|rate|sqm|m2)/],['supplier',/^supplier$/],['notes',/^notes?$/]];
+const MAP=[['code',/^(code|sku|item ?code|item|fabric ?code|model|item no)$/],['collection',/^(collection|series|fabric|range|name)$/],['type',/^(type|product|product ?type|category)$/],['colour',/^(colou?r|colou?r ?name)$/],['opacity',/^(opacity|openness|light|light ?control)$/],['style',/^(style|operation)$/],['size',/^(size|zise|vane|cell)$/],['maxW',/max.?w/],['maxH',/max.?h/],['price',/(price|usd|cost|rate|sqm|m2)/],['supplier',/^supplier$/],['notes',/^notes?$/]];
 function parseImport(t){
   const rows=parseCsv(t);if(rows.length<2)return null;const hd=rows[0].map(h=>h.trim().toLowerCase()),idx={};
   hd.forEach((h,i)=>{for(const[k,re]of MAP)if(idx[k]==null&&re.test(h)){idx[k]=i;break}});
   if(idx.code==null&&idx.collection==null)return{err:'Need a column called code or collection in the first row.'};
-  const items=rows.slice(1).map(r=>{const g=k=>idx[k]==null?'':(r[idx[k]]||'').trim(),p=num(g('price'));return{supplier:g('supplier')||S.st.supplier,type:g('type')||'Other',collection:g('collection'),code:g('code'),colour:g('colour'),opacity:g('opacity'),price:p==null?'':p,maxW:num(g('maxW'))||'',maxH:num(g('maxH'))||'',notes:g('notes')}}).filter(i=>i.code||i.collection);
-  const upd=items.filter(i=>i.code&&S.cat.some(c=>(c.code||'').toLowerCase()===i.code.toLowerCase())).length;
+  const items=rows.slice(1).map(r=>{const g=k=>idx[k]==null?'':(r[idx[k]]||'').trim(),p=num(g('price'));return{supplier:g('supplier')||S.st.supplier,type:g('type')||'Other',style:g('style'),size:g('size'),collection:g('collection'),code:g('code'),colour:g('colour'),opacity:g('opacity'),price:p==null?'':p,maxW:num(g('maxW'))||'',maxH:num(g('maxH'))||'',notes:g('notes')}}).filter(i=>i.code||i.collection);
+  const same=(c,i)=>(c.code||'').toLowerCase()===i.code.toLowerCase()&&(!i.type||i.type==='Other'||c.type===i.type)&&(!i.style||c.style===i.style);const upd=items.filter(i=>i.code&&S.cat.some(c=>same(c,i))).length;
   return{items,upd,cols:Object.keys(idx)};
 }
 function openImport(){M={kind:'imp'};showModal(head('Supplier catalog','Import price sheet')+`<div class="mb"><p class="muted" style="margin-bottom:12px">Copy the rows from your supplier sheet (Excel or Google Sheets) and paste them here, header row first. Columns it understands: <b>type, collection, code, colour, opacity, price</b> (US$ per m²), max width, max height, supplier, notes. Items with a code you already have are updated.</p><textarea id="imp" rows="10" placeholder="type	collection	code	colour	opacity	price"></textarea><p class="calc" id="impP">Nothing pasted yet.</p></div><div class="mf"><span></span><div class="acts"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="cat-doimport">Import</button></div></div>`)}
 function impPreview(){const r=parseImport(val('imp')),e=$('#impP');e.textContent=!r?'Paste a header row and at least one item.':r.err?r.err:`Found ${plural(r.items.length,'item')}: ${r.items.length-r.upd} new, ${r.upd} updates. Columns matched: ${r.cols.join(', ')}.`}
 async function doImport(){
   const r=parseImport(val('imp'));if(!r||r.err||!r.items.length){toast('Nothing to import yet');return}hideModal();
-  for(const it of r.items){const ex=it.code&&S.cat.find(c=>(c.code||'').toLowerCase()===it.code.toLowerCase());await put('cat',{...(ex||{}),...it,id:ex?ex.id:uid('i')},true)}
+  for(const it of r.items){const ex=it.code&&S.cat.find(c=>(c.code||'').toLowerCase()===it.code.toLowerCase()&&(!it.type||it.type==='Other'||c.type===it.type)&&(!it.style||c.style===it.style));await put('cat',{...(ex||{}),...it,id:ex?ex.id:uid('i')},true)}
   render();toast(`Imported ${plural(r.items.length,'item')}`);
 }
-function exportCat(){saveFile('Supplier catalog.csv',toCsv([['supplier','type','collection','code','colour','opacity','usd_per_sqm','max_w_mm','max_h_mm','notes'],...S.cat.map(c=>[c.supplier,c.type,c.collection,c.code,c.colour,c.opacity,c.price,c.maxW,c.maxH,c.notes])]))}
+function exportCat(){saveFile('Supplier catalog.csv',toCsv([['supplier','type','style','collection','code','colour','opacity','size','usd_per_sqm','max_w_mm','max_h_mm','notes'],...S.cat.map(c=>[c.supplier,c.type,c.style,c.collection,c.code,c.colour,c.opacity,c.size,c.price,c.maxW,c.maxH,c.notes])]))}
 
 /* ---------- customers ---------- */
 function openCus(id){
@@ -315,21 +318,31 @@ async function saveCus(){const o={...(M.id?CUS(M.id):{}),id:M.id||uid('c')};for(
 async function delCus(){const used=S.quo.some(q=>q.cusId===M.id)||S.ord.some(o=>o.cusId===M.id);if(!(await ask(used?'This customer has quotes or orders, which will show "No customer". Delete anyway?':'Delete this customer?','Delete')))return;const id=M.id;hideModal();del('cus',id)}
 
 /* ---------- product picker (windows and quote lines) ---------- */
-const GROUPS=['Headrail','Bottom rail','Chain'],GL={Headrail:'Headrail','Bottom rail':'Bottom rail',Chain:'Chain / motor'};
+const GROUPS=['Headrail','Bottom rail','Chain','Side track'],GL={Headrail:'Headrail','Bottom rail':'Bottom rail',Chain:'Chain / motor','Side track':'Side track'};
 const gIdx=o=>{const i=GROUPS.indexOf(o.group);return i<0?9:i};
-const optFor=t=>S.opt.filter(x=>!x.applies||x.applies==='All'||x.applies===t);
+const appliesTo=(x,t)=>!x.applies||x.applies==='All'||String(x.applies).split(',').map(s=>s.trim()).includes(t);
+const optFor=(t,s)=>S.opt.filter(x=>appliesTo(x,t)&&(!x.style||!s||x.style===s));
+const UNIT={sqm:'/m²',pc:'/blind',mH:'/m height'};
+const adjTxt=x=>+x.adj?` (${x.adj>0?'+':''}${(+x.adj).toFixed(2)}${UNIT[x.unit||'sqm']})`:'';
+const MOUNTS=[['Inside','Inside (−5 mm width)'],['Outside','Outside, exact size'],['Outside+100','Outside, add 100 mm'],['','Not set']];
+const mountLabel=m=>(MOUNTS.find(x=>x[0]===m)||[0,m||''])[1];
+const typeMin=t=>t==='Outdoor zip'?3:(+S.st.minArea||0);
 const optNames=l=>(l.opts||[]).map(x=>(S.opt.find(o=>o.id===x)||{}).name||x).filter(n=>!/^op_/.test(n));
 const pType=o=>o.type||(ITEM(o.itemId)||{}).type||'';
+const pStyle=o=>o.style||(ITEM(o.itemId)||{}).style||'';
 const pColl=o=>o.coll||(ITEM(o.itemId)||{}).collection||'';
 function prodText(o){const it=ITEM(o.itemId),c=pColl(o);return[pType(o),it?[it.collection,it.colour].filter(Boolean).join(' '):c==='__other'?o.custom:c,...optNames(o)].filter(Boolean).join(', ')}
 function picker(o){
-  const t=pType(o),c=pColl(o),types=[...new Set([...TYPES,...S.cat.map(x=>x.type)].filter(Boolean))];
-  const colls=[...new Set(S.cat.filter(x=>x.type===t).map(x=>x.collection).filter(Boolean))].sort(),items=S.cat.filter(x=>x.type===t&&x.collection===c),ops=optFor(t);
+  const t=pType(o),c=pColl(o),types=[...new Set([...S.cat.map(x=>x.type),...TYPES].filter(Boolean))];
+  const styles=[...new Set(S.cat.filter(x=>x.type===t).map(x=>x.style).filter(Boolean))],st=pStyle(o)||(styles.length===1?styles[0]:'');
+  const inS=x=>x.type===t&&(!styles.length||!st||x.style===st);
+  const colls=[...new Set(S.cat.filter(inS).map(x=>x.collection).filter(Boolean))].sort(),items=S.cat.filter(x=>inS(x)&&x.collection===c),ops=optFor(t,st);
   const so=(arr,cur)=>arr.map(([v,l])=>`<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(l)}</option>`).join('');
-  const adj=x=>+x.adj?` (${x.adj>0?'+':''}${(+x.adj).toFixed(2)}/m²)`:'';
+  const adj=adjTxt;
   let h=`<label>Blind type<select data-p="type">${so([['','Choose…'],...types.map(x=>[x,x])],t)}</select></label>`;
+  if(styles.length>1)h+=`<label>Style<select data-p="style">${so([['','Choose…'],...styles.map(x=>[x,x])],st)}</select></label>`;
   h+=`<label>Fabric / collection<select data-p="coll" ${t?'':'disabled'}>${so([['','Choose…'],...colls.map(x=>[x,x]),['__other','Not in catalog']],c)}</select></label>`;
-  h+=c==='__other'?`<label>Fabric and colour<input data-p="custom" value="${esc(o.custom)}" placeholder="e.g. Linen blackout, grey"></label>`:`<label>Colour<select data-p="itemId" ${c?'':'disabled'}>${so([['','Choose…'],...items.map(x=>[x.id,(x.colour||'—')+(x.code?' · '+x.code:'')+(hasPrice(x)||!isAdmin()?'':' (no price)')])],o.itemId||'')}</select></label>`;
+  h+=c==='__other'?`<label>Fabric and colour<input data-p="custom" value="${esc(o.custom)}" placeholder="e.g. Linen blackout, grey"></label>`:`<label>Colour<select data-p="itemId" ${c?'':'disabled'}>${so([['','Choose…'],...items.map(x=>[x.id,[x.colour,x.code,x.size].filter(Boolean).join(' · ')+(hasPrice(x)||!isAdmin()?'':' (no price)')])],o.itemId||'')}</select></label>`;
   for(const g of GROUPS){const L=ops.filter(x=>x.group===g);if(!L.length)continue;const cur=(o.opts||[]).find(id=>L.some(x=>x.id===id))||'';h+=`<label>${GL[g]}<select data-pg="${g}">${so([['','Not chosen'],...L.map(x=>[x.id,x.name+adj(x)])],cur)}</select></label>`}
   const oth=ops.filter(x=>!GROUPS.includes(x.group));
   return`<div class="grid g3">${h}</div>${oth.length?`<div class="opts">${oth.map(x=>`<label class="ck"><input type="checkbox" data-po value="${esc(x.id)}" ${(o.opts||[]).includes(x.id)?'checked':''}>${esc(x.name)}<span class="muted">${adj(x)}</span></label>`).join('')}</div>`:''}`;
@@ -337,8 +350,11 @@ function picker(o){
 function pickInput(o,el){
   const d=el.dataset;
   if(d.p){const k=d.p,v=el.value;
-    if(k==='type'){o.type=v;o.coll='';o.itemId='';o.custom='';const ok=optFor(v).map(x=>x.id);o.opts=(o.opts||[]).filter(id=>ok.includes(id));return true}
-    if(k==='coll'){o.type=pType(o);o.coll=v;o.itemId='';if(v!=='__other'){const L=S.cat.filter(x=>x.type===o.type&&x.collection===v);if(L.length===1)o.itemId=L[0].id}return true}
+    const prune=()=>{const ok=optFor(o.type,o.style).map(x=>x.id);o.opts=(o.opts||[]).filter(id=>ok.includes(id))};
+    if(k==='type'){o.type=v;o.style='';o.coll='';o.itemId='';o.custom='';prune();return true}
+    if(k==='style'){o.type=pType(o);o.style=v;o.coll='';o.itemId='';prune();return true}
+    if(k==='coll'){o.type=pType(o);o.style=pStyle(o);o.coll=v;o.itemId='';if(v!=='__other'){const L=S.cat.filter(x=>x.type===o.type&&(!o.style||x.style===o.style)&&x.collection===v);if(L.length===1)o.itemId=L[0].id}return true}
+    if(k==='itemId'){const it=ITEM(v);o.itemId=v;if(it){o.type=it.type;o.style=it.style||'';o.coll=it.collection}return false}
     o[k]=v;return false}
   if(d.pg){const ids=S.opt.filter(x=>x.group===d.pg).map(x=>x.id);o.opts=[...(o.opts||[]).filter(id=>!ids.includes(id)),...(el.value?[el.value]:[])];return false}
   if(d.po!=null){o.opts=el.checked?[...new Set([...(o.opts||[]),el.value])]:(o.opts||[]).filter(x=>x!==el.value);return false}
@@ -359,14 +375,15 @@ function lineHtml(l,i){
   return`<div class="line" data-i="${i}"><div class="lh"><b>${i+1}</b><input class="room" data-l="room" value="${esc(l.room)}" placeholder="Room / window, e.g. Master bedroom" aria-label="Room name"><span class="acts"><button class="btn sm" data-act="l-dup" data-id="${i}">Duplicate</button><button class="btn sm ghost" data-act="l-del" data-id="${i}">Remove</button></span></div>
   ${picker(l)}
   <div class="grid g6" style="margin-top:12px"><label>Width<input data-l="w" inputmode="decimal" value="${esc(l.w)}"></label><label>Height<input data-l="h" inputmode="decimal" value="${esc(l.h)}"></label><label>Unit${sel('unit',[['in','inches'],['ft','feet'],['cm','cm'],['mm','mm']])}</label>
-  <label>Qty<input data-l="qty" inputmode="numeric" value="${esc(l.qty)}"></label><label>Mount${sel('mount',[['Inside','Inside'],['Outside','Outside'],['','Not set']])}</label><label>Control${sel('side',[['R','Chain right'],['L','Chain left'],['Motor','Motorized']])}</label>
+  <label>Qty<input data-l="qty" inputmode="numeric" value="${esc(l.qty)}"></label><label>Mount${sel('mount',MOUNTS)}</label><label>Control${sel('side',[['R','Chain right'],['L','Chain left'],['Motor','Motorized']])}</label>
   <label class="span3">Other specs (optional)<input data-l="spec" value="${esc(l.spec)}"></label><label>${it?'Override US$/m²':'US$/m²'}<input data-l="rate" inputmode="decimal" value="${esc(l.rate)}" placeholder="${it&&hasPrice(it)?esc(it.price):''}"></label></div>
   <p class="calc" id="lc${i}">${lineCalcText(l)}</p></div>`;
 }
 function lineCalcText(l){
   const c=calcLine(l);if(!c.w||!c.h)return'Enter width and height.';
-  const it=c.it,over=it&&((it.maxW&&c.w>it.maxW)||(it.maxH&&c.h>it.maxH));
-  return`Production ${c.w} × ${c.h} mm (${inch(c.w)} × ${inch(c.h)}) · ${c.area.toFixed(2)} m²${c.qty>1?' × '+c.qty:''} · ${c.rate==null?'<span class="warn">No sheet price: add it in the catalog or type a US$/m² rate</span>':`US$${c.rate.toFixed(2)}/m² = cost ${usd(c.usd)} (${money(c.usd*fx())})`}${over?` · <span class="warn">Over the supplier's max ${[it.maxW&&c.w>it.maxW?'width '+it.maxW+' mm':'',it.maxH&&c.h>it.maxH?'height '+it.maxH+' mm':''].filter(Boolean).join(' and ')}</span>`:''}`;
+  const it=c.it,lim=it?[+it.maxW&&c.w>+it.maxW?'over max width '+it.maxW+' mm':'',+it.maxH&&c.h>+it.maxH?'over max height '+it.maxH+' mm':'',+it.minW&&c.w<+it.minW?'under min width '+it.minW+' mm':'',+it.minH&&c.h<+it.minH?'under min height '+it.minH+' mm':'',+it.maxArea&&c.raw>+it.maxArea?'over max area '+it.maxArea+' m²':''].filter(Boolean):[];
+  const billed=c.area>c.raw+1e-9?` (billed as ${c.area.toFixed(2)} m² minimum)`:'';
+  return`Production ${c.w} × ${c.h} mm (${inch(c.w)} × ${inch(c.h)}) · ${c.raw.toFixed(2)} m²${billed}${c.qty>1?' × '+c.qty:''} · ${c.rate==null?'<span class="warn">No sheet price: add it in the catalog or type a US$/m² rate</span>':`US$${c.rate.toFixed(2)}/m²${c.perPc?' + US$'+c.perPc.toFixed(2)+'/blind':''} = cost ${usd(c.usd)} (${money(c.usd*fx())})`}${lim.length?` · <span class="warn">Supplier limit: ${lim.join(', ')}. Not covered by warranty.</span>`:''}`;
 }
 const linesHtml=()=>M.q.lines.map(lineHtml).join('');
 const modeVal=q=>`<label id="modeVal">${q.mode==='fixed'?'Price before GST ($)':q.mode==='profit'?'Target profit ($)':'Markup (%)'}<input data-q="${q.mode}" inputmode="decimal" value="${esc(q[q.mode])}"></label>`;
@@ -375,7 +392,40 @@ function qSum(){
   return`<dl class="sum"><div><dt>Supplier cost${t.freightUsd?' + freight':''}</dt><dd>${money(t.costCad)}${t.missing?' <small class="warn">incomplete</small>':''}</dd></div><div><dt>Your profit</dt><dd class="${t.profit<0?'warn':''}">${money(t.profit)}</dd></div><div><dt>Regular price</dt><dd>${money(t.regular)}</dd></div><div><dt>Discount ${t.dp}%</dt><dd>-${money(t.discAmt)}</dd></div><div><dt>Installation</dt><dd>${t.install==='extra'?money(t.installAmt):t.install==='included'?'Included':'Separate'}</dd></div><div><dt>Subtotal</dt><dd>${money(t.subtotal)}</dd></div><div><dt>GST ${t.gstPct}%</dt><dd>${money(t.gst)}</dd></div><div class="tot"><dt>Customer pays</dt><dd>${money(t.total)}</dd></div></dl>`;
 }
 const qMini=()=>{const t=totals(M.q);return`<span>Profit<b class="${t.profit<0?'warn':''}">${money(t.profit)}</b></span><span>Total<b>${money(t.total)}</b></span>`};
-function updSum(){const a=$('#qsum'),b=$('#qmini');if(a)a.innerHTML=qSum();if(b)b.innerHTML=qMini()}
+function updSum(){const a=$('#qsum'),b=$('#qmini'),f=$('#frbox');if(a)a.innerHTML=qSum();if(b)b.innerHTML=qMini();if(f)f.innerHTML=frHtml()}
+/* ---------- shipping estimate (Hande's weight + freight sheets) ---------- */
+const ROLL={m:1.55,sqm:.6,pc:.468,per:4,cw:23,ch:21,add:.15};
+const WT={Roller:ROLL,Zebra:ROLL,Sheer:ROLL,Butterfly:ROLL,
+ Honeycomb:{m:.917,sqm:.354,pc:.298,per:3,cw:19,ch:16.5,add:.2},'Honeycomb smartlift':{m:.917,sqm:.354,pc:.298,per:3,cw:19,ch:16.5,add:.2},
+ Roman:{m:.706,sqm:.73,pc:0,per:1,cw:20,ch:15,add:.15},
+ 'Vertical sheer':{m:2,sqm:.913,pc:1,per:1,cw:20,ch:20,add:.15,own:1},'Vertical sunscreen':{m:2,sqm:.913,pc:1,per:1,cw:20,ch:20,add:.15,own:1},'Vertical honeycomb':{m:2,sqm:.913,pc:1,per:1,cw:20,ch:20,add:.15,own:1},
+ 'Vertical sliding panels':{m:1.5,sqm:.6,pc:1.95,per:1,cw:20,ch:20,add:.15}};
+const FAM=t=>['Roller','Zebra','Sheer','Butterfly'].includes(t)?'roll':t;
+const AIR=[[['Roller','Roman','Butterfly'],[37,34,31,27,25,22]],[['Zebra','Sheer'],[34.5,31.5,28.5,24.5,22.5,19.5]],[['Wood venetian','Honeycomb','Honeycomb smartlift'],[36.5,33.5,30.5,26.5,24.5,21.5]]];
+function freightEst(L){
+  const st=S.st,bl=[],rough=new Set();let n=0,sqm=0,air=0;
+  L.forEach(l=>{if(!l.w||!l.h)return;const t=l.type||'',w=WT[t];if(!w)rough.add(t||'custom');const r=w||ROLL,W=l.w/1000,A=l.w*l.h/1e6,names=optNames(l).join(' ').toLowerCase(),sty=l.it?l.it.style||'':'';
+    let kg=r.m*W+r.sqm*A+r.pc;if(t==='Honeycomb'&&/tdbu|day/i.test(sty)){kg+=.374*W;if(/day/i.test(sty))kg+=.258*A}
+    if(/steel/.test(names))kg+=.042;if(/cordless/.test(names))kg+=.4;if(/motor/.test(names)||l.side==='Motor')kg+=.7;
+    for(let i=0;i<l.qty;i++)bl.push({fam:FAM(t),r,W,kg});n+=l.qty;sqm+=l.area*l.qty;});
+  const qi=n<=3?0:n<=7?1:n<=10?2:n<=14?3:n<=18?4:5;
+  L.forEach(l=>{if(!l.w||!l.h)return;const g=AIR.find(a=>a[0].includes(l.type))||AIR[0];air+=g[1][qi]*l.area*l.qty});
+  const fams={};bl.forEach(b=>(fams[b.fam]=fams[b.fam]||[]).push(b));
+  let kg=0,cartons=0,over=0,big=0,wide=0;
+  Object.values(fams).forEach(arr=>{arr.sort((a,b)=>b.W-a.W);const r=arr[0].r;const chunks=[];let cur=[];
+    arr.forEach(b=>{if(r.per>1&&b.W>2.1){chunks.push([b]);return}cur.push(b);if(cur.length>=r.per){chunks.push(cur);cur=[]}});if(cur.length)chunks.push(cur);
+    chunks.forEach(c=>{const mw=c[0].W,len=(mw+r.add)*100;let g=c.reduce((s,b)=>s+b.kg,0)+(r.own?0:2*(mw+r.add)+.24);const vol=len*r.cw*r.ch/(+st.volDiv||5000);
+      kg+=Math.max(g,vol);cartons++;if(len>(+st.overLen||120))over++;if(len/100+2*(r.cw+r.ch)/100>3)big++;if(mw>2.49)wide++})});
+  kg=Math.ceil(kg*2)/2;
+  return{n,cartons,kg,over,big,wide,rough:[...rough],sqm,air:r2(air),express:r2((kg*(+st.expRate||75)+over*(+st.expOver||240))/(+st.expFx||6.7)),sea:r2((kg*(+st.seaRate||25)+over*(+st.seaOver||180))/(+st.seaFx||6.8))};
+}
+function frHtml(){
+  const f=freightEst(totals(M.q).L);if(!f.n)return'<p class="muted">Shipping estimate appears once the windows have sizes.</p>';
+  const b=(v,l)=>`<button class="btn sm" data-act="fr-use" data-id="${v}">${l} US$${v.toFixed(2)}</button>`;
+  return`<p><b>Shipping estimate</b> <span class="muted">· ${plural(f.n,'blind')} in ${plural(f.cartons,'box','es')} · ${f.kg} kg chargeable (${f.over} oversize)</span></p>
+  <div class="acts" style="margin:8px 0">${b(f.express,'Express (UPS)')}${b(f.sea,'Sea (DHL, incl. tax)')}${b(f.air,'Quick air rate')}</div>
+  <p class="muted" style="font-size:13px">Tap one to put it in Freight. Uses Hande's weight and freight sheets; their final quote decides.${f.rough.length?' No weight formula for '+esc(f.rough.join(', '))+', so roller weights were used.':''}${f.wide?' Blinds wider than 98" must go by sea in a wooden box.':''}${f.big?' A box is over the courier size limit (length + 2×width + 2×height over 3 m).':''}</p>`;
+}
 function quoteHtml(){
   const q=M.q,o=q.orderId&&S.ord.find(x=>x.id===q.orderId);
   return head('Quote',q.no||'New quote',q.isNew?'':'Status: '+qStatus(q))+`<div class="mb">
@@ -387,6 +437,7 @@ function quoteHtml(){
   <h3>Pricing</h3><div class="grid g4"><label>Freight (US$)<input data-q="freightUsd" inputmode="decimal" value="${esc(q.freightUsd)}" placeholder="Sea or express"></label><label>Price by${modeSel(q.mode,'data-q="mode"')}</label>${modeVal(q)}<label>Discount shown (%)<input data-q="discount" inputmode="decimal" value="${esc(q.discount)}"></label>
   <label>Installation<select data-q="install">${[['included','Included'],['extra','Add a charge'],['separate','Quoted separately']].map(([k,l])=>`<option value="${k}" ${q.install===k?'selected':''}>${l}</option>`).join('')}</select></label><label>Installation charge ($)<input data-q="installAmt" inputmode="decimal" value="${esc(q.installAmt)}" ${q.install==='extra'?'':'disabled'}></label>
   <label class="span2">Notes printed on the quote<textarea data-q="notes" rows="2">${esc(q.notes)}</textarea></label><label class="full">Internal notes (never printed)<textarea data-q="internal" rows="2">${esc(q.internal)}</textarea></label></div>
+  <div class="box" id="frbox" style="margin-top:16px">${frHtml()}</div>
   <div id="qsum">${qSum()}</div>${q.isNew?'':'<p style="margin-top:28px"><button class="btn ghost danger" data-act="q-del">Delete this quote</button></p>'}</div>
   <div class="mf"><div class="mini" id="qmini">${qMini()}</div><div class="acts"><button class="btn" data-act="q-copy">Copy email</button><button class="btn" data-act="q-pdf">Quote PDF</button>${o?`<button class="btn" data-act="o-open" data-id="${esc(o.id)}">Open order</button>`:'<button class="btn" data-act="q-accept">Accepted → order</button>'}<button class="btn pri" data-act="q-save">Save</button></div></div>`;
 }
@@ -401,7 +452,7 @@ async function saveQuote(quiet){
   if(!quiet)toast('Quote '+q.no+' saved');return true;
 }
 async function delQuote(){if(!(await ask('Delete quote '+M.q.no+'?','Delete')))return;const id=M.q.id;hideModal();del('quo',id)}
-function snapLines(t){return t.L.map(l=>({room:l.room,label:l.label,pdfLabel:l.pdfLabel,code:l.it?l.it.code||'':'',collection:l.it?l.it.collection||'':'',colour:l.it?l.it.colour||'':'',type:l.type,w:l.w,h:l.h,qty:l.qty,mount:l.mount,side:l.side,spec:l.spec,opts:optNames(l),sel:Object.fromEntries(GROUPS.map(g=>[g,(l.opts||[]).map(id=>S.opt.find(o=>o.id===id)).filter(o=>o&&o.group===g).map(o=>o.name).join(', ')])),area:Math.round(l.area*1e4)/1e4,rate:l.rate,usd:l.usd==null?null:r2(l.usd)}))}
+function snapLines(t){return t.L.map(l=>({room:l.room,label:l.label,pdfLabel:l.pdfLabel,code:l.it?l.it.code||'':'',style:l.it?l.it.style||'':'',size:l.it?l.it.size||'':'',collection:l.it?l.it.collection||'':'',colour:l.it?l.it.colour||'':'',type:l.type,w:l.w,h:l.h,qty:l.qty,mount:l.mount,side:l.side,spec:l.spec,opts:optNames(l),sel:Object.fromEntries(GROUPS.map(g=>[g,(l.opts||[]).map(id=>S.opt.find(o=>o.id===id)).filter(o=>o&&o.group===g).map(o=>o.name).join(', ')])),area:Math.round(l.area*1e4)/1e4,rate:l.rate,usd:l.usd==null?null:r2(l.usd)}))}
 async function acceptQuote(){
   if(!(await saveQuote(true)))return;const q=M.q;
   if(!(await ask(`Customer accepted ${q.no}? This starts an order you can track.`,'Start order')))return;
@@ -451,7 +502,7 @@ function winHtml(w,i){
   return`<div class="line" data-i="${i}"><div class="lh"><b>${i+1}</b><input class="room" data-w="room" value="${esc(w.room)}" placeholder="Room / window, e.g. Master bedroom" aria-label="Room name"><span class="acts"><button class="btn sm" data-act="v-wdup" data-id="${i}">Duplicate</button><button class="btn sm ghost" data-act="v-wdel" data-id="${i}">Remove</button></span></div>
   <div class="grid g6"><div class="span3"><p class="lbl">Width (${u}): top, middle, bottom</p><div class="reads">${rd('wr',0,'Top')}${rd('wr',1,'Middle')}${rd('wr',2,'Bottom')}</div></div>
   <div class="span3"><p class="lbl">Height (${u}): left, centre, right</p><div class="reads">${rd('hr',0,'Left')}${rd('hr',1,'Centre')}${rd('hr',2,'Right')}</div></div>
-  <label>Depth (${u})<input data-w="depth" inputmode="decimal" value="${esc(w.depth)}"></label><label>Mount${sel('mount',[['Inside','Inside'],['Outside','Outside']])}</label><label>Control${sel('side',[['R','Chain right'],['L','Chain left'],['Motor','Motorized']])}</label></div>
+  <label>Depth (${u})<input data-w="depth" inputmode="decimal" value="${esc(w.depth)}"></label><label>Mount${sel('mount',MOUNTS.slice(0,3))}</label><label>Control${sel('side',[['R','Chain right'],['L','Chain left'],['Motor','Motorized']])}</label></div>
   <p class="lbl" style="margin:16px 0 6px;font-size:14px;color:var(--ink)">Product</p>${picker(w)}
   <label style="margin-top:12px">Notes (handles, cranks, obstructions, tiles…)<input data-w="notes" value="${esc(w.notes)}"></label>
   <details class="adj" ${w.wUse||w.hUse?'open':''}><summary>Set the final size by hand</summary><div class="grid g4"><label>Final width<input data-w="wUse" inputmode="decimal" value="${esc(w.wUse)}" placeholder="Auto"></label><label>Final height<input data-w="hUse" inputmode="decimal" value="${esc(w.hUse)}" placeholder="Auto"></label></div></details>
@@ -488,7 +539,7 @@ async function saveVisit(quiet){
 }
 async function delVisit(){if(!(await ask('Delete this site visit and its measurements?','Delete')))return;const id=M.v.id;M.dirty=false;hideModal();del('vis',id)}
 function visitText(v){
-  const c=CUS(v.cusId)||{};return[`Site measurements: ${c.name||''}${v.address?', '+v.address:''}, ${fd(v.date)}`,'',...v.windows.map((w,i)=>{const u=winUse(w,v.unit),it=ITEM(w.itemId);return`${i+1}. ${w.room||'Window'}: ${u.w||'?'} x ${u.h||'?'} ${v.unit} (${w.mount.toLowerCase()} mount, ${w.side==='Motor'?'motorized':'chain '+w.side}${w.depth?', depth '+w.depth:''})${prodText(w)?' - '+prodText(w):''}${w.notes?'. '+w.notes:''}`}),...(v.notes?['',v.notes]:[]),'',v.by?'Measured by '+v.by:''].join('\n').trim();
+  const c=CUS(v.cusId)||{};return[`Site measurements: ${c.name||''}${v.address?', '+v.address:''}, ${fd(v.date)}`,'',...v.windows.map((w,i)=>{const u=winUse(w,v.unit),it=ITEM(w.itemId);return`${i+1}. ${w.room||'Window'}: ${u.w||'?'} x ${u.h||'?'} ${v.unit} (${mountLabel(w.mount).toLowerCase()}, ${w.side==='Motor'?'motorized':'chain '+w.side}${w.depth?', depth '+w.depth:''})${prodText(w)?' - '+prodText(w):''}${w.notes?'. '+w.notes:''}`}),...(v.notes?['',v.notes]:[]),'',v.by?'Measured by '+v.by:''].join('\n').trim();
 }
 async function visitQuote(){
   const v=M.v;if(!v.cusId){toast('Choose a customer first');return}
@@ -506,7 +557,7 @@ function orderHtmlOp(o){
   ${o.status==='Cancelled'?'<p class="pill bad">Cancelled</p>':`<ol class="steps">${OST.map((st,j)=>`<li class="${j<i?'done':j===i?'cur':''}"><button tabindex="-1" style="cursor:default" aria-current="${j===i}">${esc(st)}</button></li>`).join('')}</ol>`}
   <div class="kv"><div><span>Status</span><b>${esc(o.status)}</b></div><div><span>Shipping</span><b>${esc(s.method||'—')}</b></div><div><span>ETA</span><b>${s.eta?fd(s.eta):'—'}</b></div>${s.tracking?`<div><span>Tracking</span><b style="font-size:16px">${esc(s.tracking)}</b></div>`:''}</div>
   <h3>History</h3><ul class="hist">${(o.history||[]).slice().reverse().map(h=>`<li><time>${fd(h.d)}</time><b>${esc(h.s)}</b></li>`).join('')}</ul>
-  <h3>Blinds on this order</h3><table class="stack"><thead><tr><th>Room</th><th>Product</th><th>Production size</th><th>Mount / control</th><th class="num">Qty</th></tr></thead><tbody>${o.lines.map(l=>`<tr><td><b>${esc(l.room||'—')}</b></td><td>${esc(l.label)}${l.spec?'<br><span class="muted">'+esc(l.spec)+'</span>':''}${(l.opts||[]).length?'<br><span class="muted">'+esc(l.opts.join(', '))+'</span>':''}</td><td class="nw">${l.w&&l.h?`${l.w} × ${l.h} mm<br><span class="muted">${inch(l.w)} × ${inch(l.h)}</span>`:'<span class="warn">Size to confirm</span>'}</td><td>${esc([l.mount,l.side==='Motor'?'Motorized':l.side?'Chain '+l.side:''].filter(Boolean).join(' · '))}</td><td class="num">${esc(l.qty)}</td></tr>`).join('')}</tbody></table></div>
+  <h3>Blinds on this order</h3><table class="stack"><thead><tr><th>Room</th><th>Product</th><th>Production size</th><th>Mount / control</th><th class="num">Qty</th></tr></thead><tbody>${o.lines.map(l=>`<tr><td><b>${esc(l.room||'—')}</b></td><td>${esc(l.label)}${l.spec?'<br><span class="muted">'+esc(l.spec)+'</span>':''}${(l.opts||[]).length?'<br><span class="muted">'+esc(l.opts.join(', '))+'</span>':''}</td><td class="nw">${l.w&&l.h?`${l.w} × ${l.h} mm<br><span class="muted">${inch(l.w)} × ${inch(l.h)}</span>`:'<span class="warn">Size to confirm</span>'}</td><td>${esc([mountLabel(l.mount),l.side==='Motor'?'Motorized':l.side?'Chain '+l.side:''].filter(Boolean).join(' · '))}</td><td class="num">${esc(l.qty)}</td></tr>`).join('')}</tbody></table></div>
   <div class="mf"><span class="muted">Only the admin can change an order.</span><div class="acts"><button class="btn" data-act="close">Close</button></div></div>`;
 }
 function orderHtml(o){
@@ -521,7 +572,7 @@ function orderHtml(o){
   <div class="grid g3 box" style="margin-top:12px"><label>Amount ($)<input id="pa-amt" inputmode="decimal" placeholder="${b>0?b.toFixed(2):''}"></label><label>Date<input id="pa-date" type="date" value="${today()}"></label><label>Method<select id="pa-m">${PAYM.map(m=>`<option>${m}</option>`).join('')}</select></label><label class="span2">Note<input id="pa-note" placeholder="Advance, balance…"></label><button class="btn pri" style="align-self:end" data-act="o-pay">Add payment</button></div></div>
   <div><h3>Invoice</h3>${o.invoiceNo?`<p>Invoice <b>#${esc(o.invoiceNo)}</b> issued ${fd(o.invoiceDate)}.</p><div class="acts" style="margin-top:10px"><button class="btn pri" data-act="o-invpdf">Invoice PDF</button></div>`:`<p class="muted">Next invoice number is #${esc(S.cnt.invoice)}.</p><div class="acts" style="margin-top:10px"><button class="btn pri" data-act="o-inv">Create invoice</button></div>`}
   <h3>Supplier</h3><div class="grid g3">${f('name','Supplier')}${f('ref','PI / order number')}${f('costUsd','Blinds cost (US$)','inputmode="decimal"')}${f('freightUsd','Freight (US$)','inputmode="decimal"')}<label>Shipping<select id="su-method">${['Sea','Express','Air','Truck','Pickup'].map(m=>`<option ${m===s.method?'selected':''}>${m}</option>`).join('')}</select></label>${f('eta','ETA','type="date"')}<label class="span2">Tracking number${`<input id="su-tracking" value="${esc(s.tracking)}">`}</label><button class="btn" style="align-self:end" data-act="o-sup">Save supplier details</button></div></div></div>
-  <h3>Blinds on this order</h3><table class="stack"><thead><tr><th>Room</th><th>Product</th><th>Production size</th><th>Mount / control</th><th class="num">Qty</th></tr></thead><tbody>${o.lines.map(l=>`<tr><td><b>${esc(l.room||'—')}</b></td><td>${esc(l.label)}${l.spec?'<br><span class="muted">'+esc(l.spec)+'</span>':''}${(l.opts||[]).length?'<br><span class="muted">'+esc(l.opts.join(', '))+'</span>':''}</td><td class="nw">${l.w&&l.h?`${l.w} × ${l.h} mm<br><span class="muted">${inch(l.w)} × ${inch(l.h)}</span>`:'<span class="warn">Size to confirm</span>'}</td><td>${esc([l.mount,l.side==='Motor'?'Motorized':l.side?'Chain '+l.side:''].filter(Boolean).join(' · '))}</td><td class="num">${esc(l.qty)}</td></tr>`).join('')}</tbody></table>
+  <h3>Blinds on this order</h3><table class="stack"><thead><tr><th>Room</th><th>Product</th><th>Production size</th><th>Mount / control</th><th class="num">Qty</th></tr></thead><tbody>${o.lines.map(l=>`<tr><td><b>${esc(l.room||'—')}</b></td><td>${esc(l.label)}${l.spec?'<br><span class="muted">'+esc(l.spec)+'</span>':''}${(l.opts||[]).length?'<br><span class="muted">'+esc(l.opts.join(', '))+'</span>':''}</td><td class="nw">${l.w&&l.h?`${l.w} × ${l.h} mm<br><span class="muted">${inch(l.w)} × ${inch(l.h)}</span>`:'<span class="warn">Size to confirm</span>'}</td><td>${esc([mountLabel(l.mount),l.side==='Motor'?'Motorized':l.side?'Chain '+l.side:''].filter(Boolean).join(' · '))}</td><td class="num">${esc(l.qty)}</td></tr>`).join('')}</tbody></table>
   ${o.internal?`<h3>Internal notes</h3><p class="muted" style="white-space:pre-wrap">${esc(o.internal)}</p>`:''}<p style="margin-top:28px">${cx?(isAdmin()?'<button class="btn ghost danger" data-act="o-del">Delete this order</button>':''):'<button class="btn ghost danger" data-act="o-cancel">Cancel this order</button>'}</p></div>
   <div class="mf"><span class="muted">${esc(plural(o.lines.reduce((s,l)=>s+(+l.qty||1),0),'blind'))}</span><div class="acts"><button class="btn" data-act="o-csv">Supplier order sheet</button><button class="btn" data-act="o-qpdf">Quote PDF</button>${o.quoteId&&S.quo.some(q=>q.id===o.quoteId)?`<button class="btn" data-act="q-open" data-id="${esc(o.quoteId)}">Open quote</button>`:''}</div></div>`;
 }
@@ -585,7 +636,7 @@ async function orderPdf(kind){
 }
 
 /* ---------- setup ---------- */
-async function saveSetup(){const p={};document.querySelectorAll('[data-st]').forEach(e=>{const k=e.dataset.st,n=['fx','gst','validDays','insideDeduct','minArea','defDiscount','defProfit','defMarkup'].includes(k);p[k]=n?(num(e.value)??DEF[k]):e.value.trim()});const cv={quote:parseInt(val('cn-quote')),invoice:parseInt(val('cn-invoice'))};await putSettings(p);
+async function saveSetup(){const p={};document.querySelectorAll('[data-st]').forEach(e=>{const k=e.dataset.st,n=['fx','gst','validDays','insideDeduct','minArea','defDiscount','defProfit','defMarkup','expRate','seaRate','expOver','seaOver','expFx','seaFx','overLen','volDiv'].includes(k);p[k]=n?(num(e.value)??DEF[k]):e.value.trim()});const cv={quote:parseInt(val('cn-quote')),invoice:parseInt(val('cn-invoice'))};await putSettings(p);
   for(const k of['quote','invoice']){const v=cv[k];if(v&&v!==S.cnt[k]){const{error}=await sb.from('ops_counters').update({value:v}).eq('kind',k);if(error){dbErr(error);return}S.cnt[k]=v}}toast('Setup saved')}
 async function savePw(){const p=val('pw1');if(p.length<8){toast('Use at least 8 characters');return}const{error}=await sb.auth.updateUser({password:p});toast(error?error.message:'Password changed');if(!error)$('#pw1').value=''}
 function backup(){saveFile(`Vision Printed Blinds backup ${today()}.json`,JSON.stringify({settings:S.st,counters:S.cnt,visits:S.vis,catalog:S.cat,options:S.opt,customers:S.cus,quotes:S.quo,orders:S.ord},null,1))}
@@ -594,7 +645,7 @@ function backup(){saveFile(`Vision Printed Blinds backup ${today()}.json`,JSON.s
 const ACT={close:()=>closeModal(),go:v=>{location.hash=v},
 'cat-new':()=>openCat(),'cat-edit':id=>openCat(id),'cat-save':saveCat,'cat-del':delCat,'cat-import':openImport,'cat-doimport':doImport,'cat-export':exportCat,
 'opt-new':()=>openOpt(),'opt-edit':id=>openOpt(id),'opt-save':saveOpt,'opt-del':delOpt,
-'f-type':v=>{U.catT=v;render()},'f-q':v=>{U.qF=v;render()},'f-o':v=>{U.oF=v;render()},
+'f-type':v=>{U.catT=v;U.catN=150;render()},'cat-more':()=>{U.catN+=300;$('#catList').innerHTML=catRows()},'f-q':v=>{U.qF=v;render()},'f-o':v=>{U.oF=v;render()},
 'q-new':async id=>{if(M.kind==='quote'&&M.dirty&&!(await ask('Leave this quote without saving?','Leave')))return;openQuote(null,id||'')},
 'q-open':async id=>{if(M.kind==='quote'&&M.dirty&&!(await ask('Leave this quote without saving?','Leave')))return;openQuote(id)},
 'l-add':()=>{const L=M.q.lines;L.push(newLine(L[L.length-1]));M.dirty=true;$('#lines').innerHTML=linesHtml();updSum();const r=document.querySelectorAll('#lines .room');r[r.length-1].focus()},
@@ -607,14 +658,14 @@ const ACT={close:()=>closeModal(),go:v=>{location.hash=v},
 'v-wadd':()=>{const W=M.v.windows;W.push(newWin(W[W.length-1]));$('#wins').innerHTML=winsHtml();touch();const r=document.querySelectorAll('#wins .room');r[r.length-1].focus()},
 'v-wdup':i=>{const W=M.v.windows;W.splice(+i+1,0,{...clone(W[+i]),wid:uid('w'),room:''});$('#wins').innerHTML=winsHtml();touch()},
 'v-wdel':async i=>{if(M.v.windows.length<2){toast('Keep at least one window');return}if(!(await ask('Remove window '+(+i+1)+'?','Remove')))return;M.v.windows.splice(+i,1);$('#wins').innerHTML=winsHtml();touch()},
-'c-new':()=>openCus(),'c-open':id=>openCus(id),'c-save':saveCus,'c-del':delCus,'st-save':saveSetup,'st-backup':backup,'pw-save':savePw,'sign-out':async()=>{await sb.auth.signOut();ME=null;if(live)sb.removeChannel(live);live=null;showLogin()}};
+'c-new':()=>openCus(),'c-open':id=>openCus(id),'c-save':saveCus,'c-del':delCus,'fr-use':v=>{if(M.kind!=='quote')return;M.q.freightUsd=String(v);M.dirty=true;const i=$('[data-q=freightUsd]');if(i)i.value=v;updSum();toast('Freight set to US$'+v)},'st-save':saveSetup,'st-backup':backup,'pw-save':savePw,'sign-out':async()=>{await sb.auth.signOut();ME=null;if(live)sb.removeChannel(live);live=null;showLogin()}};
 const ADMIN_ONLY=new Set(['cat-new','cat-edit','cat-save','cat-del','cat-import','cat-doimport','cat-export','opt-new','opt-edit','opt-save','opt-del','q-new','q-open','q-save','q-pdf','q-copy','q-accept','q-del','v-quote','o-next','o-set','o-pay','o-paydel','o-inv','o-invpdf','o-qpdf','o-csv','o-sup','o-cancel','o-del','c-del','st-save','st-backup']);
 document.addEventListener('click',e=>{const a=e.target.closest('[data-act]');if(!a||a.disabled)return;if(ADMIN_ONLY.has(a.dataset.act)&&!isAdmin()){e.preventDefault();toast('Only the admin can do this.');return}const f=ACT[a.dataset.act];if(f){e.preventDefault();f(a.dataset.id)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#modal').hidden&&$('#ask').hidden)closeModal();if(e.key==='Enter'&&e.target.matches('tr[data-act]'))e.target.click()});
 $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()});
 document.addEventListener('input',e=>{
   const el=e.target,id=el.id;
-  if(id==='catQ'){U.catQ=el.value;$('#catList').innerHTML=catRows();return}
+  if(id==='catQ'){U.catQ=el.value;U.catN=150;$('#catList').innerHTML=catRows();return}
   if(id==='qQ'){U.qQ=el.value;$('#qList').innerHTML=qRows();return}
   if(id==='cQ'){U.cQ=el.value;$('#cList').innerHTML=cRows();return}
   if(id==='ci-price'){ciCad();return}
