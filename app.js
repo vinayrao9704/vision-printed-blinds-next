@@ -171,22 +171,38 @@ function vHome(){
   if(!isAdmin())return vHomeOp();
   const t=today(),mon=t.slice(0,7),live=S.ord.filter(o=>o.status!=='Cancelled');
   const owed=live.filter(o=>bal(o)>0.004),owedSum=owed.reduce((s,o)=>s+bal(o),0);
-  const openQ=S.quo.filter(q=>['Draft','Sent'].includes(qStatus(q))),openVal=openQ.reduce((s,q)=>s+totals(q).total,0);
+  const openQ=S.quo.filter(q=>['Draft','Sent'].includes(qStatus(q))),openVal=openQ.reduce((s,q)=>s+totals(q).total,0),soon=openQ.filter(q=>q.valid&&q.valid<=addDays(t,7)).length;
   const act=live.filter(o=>o.status!=='Closed'),monO=live.filter(o=>(o.created||'').slice(0,7)===mon);
-  const monSales=monO.reduce((s,o)=>s+o.t.total,0),monP=monO.reduce((s,o)=>s+profitOf(o).v,0);
-  const title=owedSum>0?`${money(owedSum)} still to collect on ${plural(owed.length,'order')}`:act.length?`${plural(act.length,'order')} in progress`:'Ready for your next order';
+  const monSales=monO.reduce((s,o)=>s+o.t.total,0),monNet=monO.reduce((s,o)=>s+(o.t.sub||0),0),monPr=monO.map(profitOf),monP=monPr.reduce((s,p)=>s+p.v,0),noFr=monPr.filter(p=>p.noFr||!p.actual).length;
+  const pays=live.flatMap(o=>o.payments||[]).filter(p=>(p.date||'').slice(0,7)===mon),coll=pays.reduce((s,p)=>s+(+p.amount||0),0);
+  const won=S.quo.filter(q=>q.status==='Accepted').length,lost=S.quo.filter(q=>['Declined','Expired'].includes(qStatus(q))).length;
+  const avg=live.length?live.reduce((s,o)=>s+o.t.total,0)/live.length:0,yr=live.filter(o=>(o.created||'').slice(0,4)===t.slice(0,4)).reduce((s,o)=>s+o.t.total,0);
+  const pct=v=>Math.round(v)+'%',mName=new Date(t+'T12:00').toLocaleDateString('en-CA',{month:'long'});
+  const title=owedSum>0?`${money(owedSum)} to collect`:act.length?`${plural(act.length,'order')} in progress`:'Ready for your next order';
   const att=[];
   S.quo.forEach(q=>{const s=qStatus(q);if(s==='Expired')att.push([`${q.no} for ${cname(q.cusId)} expired ${fd(q.valid)}`,'Follow up','q-open',q.id]);else if(s==='Sent'&&q.valid<=addDays(t,7))att.push([`${q.no} for ${cname(q.cusId)} expires ${fd(q.valid)}`,'Follow up','q-open',q.id])});
-  live.forEach(o=>{const b=bal(o);if(['Installed','Closed'].includes(o.status)&&b>0)att.push([`Collect ${money(b)} from ${cname(o.cusId)}`,o.no,'o-open',o.id]);if(['Installed','Closed'].includes(o.status)&&!o.invoiceNo)att.push([`No invoice yet for ${o.no}`,'Create','o-open',o.id]);if(OST.indexOf(o.status)>=1&&OST.indexOf(o.status)<4&&!(o.sup||{}).ref)att.push([`Add supplier PI for ${o.no}`,'Supplier','o-open',o.id])});
+  live.forEach(o=>{const b=bal(o),pr=profitOf(o);if(['Installed','Closed'].includes(o.status)&&b>0)att.push([`Collect ${money(b)} from ${cname(o.cusId)}`,o.no,'o-open',o.id]);if(['Installed','Closed'].includes(o.status)&&!o.invoiceNo)att.push([`No invoice yet for ${o.no}`,'Create','o-open',o.id]);if(OST.indexOf(o.status)>=1&&OST.indexOf(o.status)<4&&!(o.sup||{}).ref)att.push([`Add supplier PI for ${o.no}`,'Supplier','o-open',o.id]);if(OST.indexOf(o.status)>=1&&o.status!=='Closed'&&(pr.noFr||!pr.actual))att.push([`Add Hande ${pr.actual?'freight':'cost and freight'} for ${o.no} so profit is right`,'Supplier','o-open',o.id])});
   S.vis.filter(v=>v.status!=='Quoted').forEach(v=>att.push([`Site visit for ${cname(v.cusId)} (${fd(v.date)}) not quoted yet`,'Make quote','v-open',v.id]));
   const np=S.cat.filter(c=>!hasPrice(c)).length;if(np)att.push([`${plural(np,'catalog item')} with no sheet price`,'Add prices','go','catalog']);
-  const cols=OST.slice(0,7).map(s=>{const os=act.filter(o=>o.status===s);return`<div class="col"><h3><span>${esc(s)}</span><span class="muted">${os.length}</span></h3>${os.map(o=>`<button class="ocard" data-act="o-open" data-id="${esc(o.id)}"><b>${esc(cname(o.cusId))}</b><small>${esc(o.no)} · ${money(o.t.total)}${bal(o)>0?' · owes '+money(bal(o)):''}</small></button>`).join('')||'<p class="muted" style="font-size:14px">Nothing here</p>'}</div>`}).join('');
+  const since=o=>{const h=(o.history||[]).filter(x=>x.s===o.status).pop(),d=h?h.d:o.created;if(!d)return'';const n=Math.round((new Date(t+'T12:00')-new Date(d+'T12:00'))/864e5);return n<=0?'since today':n===1?'since yesterday':`${n} days`};
+  const blinds=o=>(o.lines||[]).reduce((s,l)=>s+(+l.qty||1),0);
+  const groups=OST.slice(0,7).map((st,i)=>{const os=act.filter(o=>o.status===st);if(!os.length)return'';return`<div class="ogrp"><h3><span class="dot" style="--p:${i/6}"></span>${esc(st)}<span class="muted">${os.length}</span></h3>${os.map(o=>{const b=bal(o),eta=(o.sup||{}).eta;return`<button class="orow" data-act="o-open" data-id="${esc(o.id)}"><span class="l"><b>${esc(cname(o.cusId))}</b><small>${esc(o.no)} · ${plural(blinds(o),'blind')} · ${since(o)}${eta?' · ETA '+fd(eta):''}</small><span class="mini" aria-hidden="true">${OST.slice(0,7).map((x,j)=>`<i class="${j<=i?'on':''}"></i>`).join('')}</span></span><span class="r"><b>${money(o.t.total)}</b><small class="${b>0.004?'warn':''}">${b>0.004?'owes '+money(b):'paid'}</small></span></button>`}).join('')}</div>`}).join('');
   const closed=live.filter(o=>o.status==='Closed').length;
-  return`<section class="band hero"><div class="wrap"><h1>${title}</h1><p class="sub">${fd(t)}</p>
-  <div class="figs"><div><b>${money(owedSum)}</b><span>Owed by customers</span></div><div><b>${money(openVal)}</b><span>${plural(openQ.length,'open quote')}</span></div><div><b>${act.length}</b><span>Orders in progress</span></div><div><b>${money(monSales)}</b><span>Sold this month · ${money(monP)} profit</span></div></div></div></section>
-  <section class="band"><div class="wrap"><div class="vh"><div><h2>Order pipeline</h2><p class="sub">Tap an order to update its status, payments or invoice.${closed?' '+plural(closed,'order')+' closed.':''}</p></div><div class="acts"><button class="btn" data-act="v-new">New site visit</button><button class="btn pri" data-act="q-new">New quote</button></div></div>
-  <div class="pipe" style="margin-top:16px">${cols}</div>
-  <h3>Needs attention</h3>${att.length?`<ul class="att">${att.map(a=>`<li><button data-act="${a[2]}" data-id="${esc(a[3])}"><span>${esc(a[0])}</span><span class="muted nw">${esc(a[1])} →</span></button></li>`).join('')}</ul>`:'<p class="muted">All clear.</p>'}</div></section>`;
+  const fig=(v,l,sub,cls='')=>`<div><b class="${cls}">${v}</b><span>${l}</span>${sub?`<small>${sub}</small>`:''}</div>`;
+  return`<section class="band hero"><div class="wrap"><p class="sub">${fd(t)}</p><h1>${title}</h1>
+  <div class="figs">
+  ${fig(money(owedSum),'Owed by customers',owed.length?plural(owed.length,'order'):'Nothing owed')}
+  ${fig(money(coll),'Collected in '+mName,plural(pays.length,'payment'))}
+  ${fig(money(monSales),'Sold in '+mName,plural(monO.length,'order')+' · incl. GST')}
+  ${fig(money(monP),'Profit in '+mName,monNet?pct(monP/monNet*100)+' margin'+(noFr?' · '+plural(noFr,'order')+' without freight':''):'—')}
+  ${fig(money(openVal),'Open quotes',plural(openQ.length,'quote')+(soon?' · '+soon+' expiring this week':''))}
+  ${fig(won+lost?pct(won/(won+lost)*100):'—','Quotes won',won+lost?`${won} of ${won+lost} decided`:'None decided yet')}
+  ${fig(String(act.length),'Orders in progress',closed?plural(closed,'order')+' closed':'None closed yet')}
+  ${fig(money(avg),'Average order',money(yr)+' sold in '+t.slice(0,4))}
+  </div></div></section>
+  <section class="band"><div class="wrap"><div class="vh"><div><h2>Current orders</h2><p class="sub">${act.length?'Grouped by where each order is now. Tap one to update it.':'No orders in progress.'}</p></div><div class="acts"><button class="btn" data-act="v-new">New site visit</button><button class="btn pri" data-act="q-new">New quote</button></div></div>
+  ${groups}${closed?`<p style="margin-top:8px"><button class="btn sm ghost" data-act="go" data-id="orders">See ${plural(closed,'closed order')} →</button></p>`:''}
+  <h3 style="margin-top:28px">Needs attention</h3>${att.length?`<ul class="att">${att.map(a=>`<li><button data-act="${a[2]}" data-id="${esc(a[3])}"><span>${esc(a[0])}</span><span class="muted nw">${esc(a[1])} →</span></button></li>`).join('')}</ul>`:'<p class="muted">All clear.</p>'}</div></section>`;
 }
 
 function catRows(){

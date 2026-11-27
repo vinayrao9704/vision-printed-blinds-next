@@ -61,13 +61,30 @@ td.num,th.num{text-align:right}
 .hero{background:#0b0b10;color:#fff;position:relative;overflow:hidden}
 .hero .sub{color:#fff;opacity:.75}
 .hero::before{content:"";position:absolute;left:0;right:0;bottom:0;height:6px;background:var(--rain)}
-.hero::after{content:"";position:absolute;right:max(5vw,16px);top:0;width:min(22vw,220px);height:62%;background:repeating-linear-gradient(180deg,transparent 0 15px,rgba(11,11,16,.6) 15px 19px),linear-gradient(135deg,#e8202a,#fc9800 22%,#f5d400 36%,#3cc84a 50%,#22cbf9 64%,#0352e4 80%,#9b3fd6);border-radius:0 0 6px 6px;border-bottom:9px solid #2a2d33;box-shadow:0 0 0 1px rgba(255,255,255,.08)}
+
 .hero h1{max-width:20ch;position:relative;z-index:1}
 .figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:28px;border-top:1px solid rgba(255,255,255,.2);position:relative;z-index:1}
 .figs>div{padding:14px 16px 0 0}
+.figs small{display:block;font-size:12.5px;opacity:.65;margin-top:2px}
+.figs>div{padding-bottom:14px}
+.ogrp{margin-top:20px}
+.ogrp h3{font-size:15px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.ogrp h3 .muted{font-weight:500}
+.dot{width:10px;height:10px;border-radius:50%;background:color-mix(in srgb,#0070e0 calc(var(--p)*100%),#22cbf9);flex:none}
+.orow{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;cursor:pointer;font:inherit;color:inherit}
+.orow:hover{border-color:var(--g)}
+.orow:focus-visible{outline:3px solid var(--g)}
+.orow .l{min-width:0;flex:1}
+.orow b,.orow small{display:block}
+.orow small{color:var(--mut);font-size:13px}
+.orow .r{text-align:right;white-space:nowrap}
+.orow .r small.warn{color:var(--warn)}
+.mini{display:flex;gap:3px;margin-top:8px;max-width:220px}
+.mini i{height:4px;flex:1;border-radius:2px;background:var(--line)}
+.mini i.on{background:var(--g)}
 .figs b{display:block;font:600 clamp(24px,3.2vw,38px)/1.15 'Space Grotesk',sans-serif;white-space:nowrap}
 .figs span{font-size:14px}
-@media(max-width:700px){.figs{grid-template-columns:1fr 1fr}.hero::after{width:28vw;height:38%}}
+@media(max-width:700px){.figs{grid-template-columns:1fr 1fr}}
 .pipe{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(230px,1fr);gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px}
 .col{scroll-snap-align:start;background:var(--mist);border-radius:12px;padding:12px;min-height:150px}
 .col h3{font-size:15px;margin:0 0 10px;display:flex;justify-content:space-between;gap:8px}
