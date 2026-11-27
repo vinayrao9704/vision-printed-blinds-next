@@ -74,8 +74,8 @@ function linePrices(lines,regular){
 }
 const qStatus=q=>(q.status==='Draft'||q.status==='Sent')&&q.valid&&q.valid<today()?'Expired':q.status;
 const paidOf=o=>r2((o.payments||[]).reduce((s,p)=>s+(+p.amount||0),0));
-const bal=o=>o.status==='Cancelled'?0:r2(o.t.total-paidOf(o));
-function profitOf(o){const s=o.sup||{};if(num(s.costUsd)!=null)return{v:r2(o.t.sub-((num(s.costUsd)||0)+(num(s.freightUsd)||0))*(o.t.fx||fx())),actual:true};return{v:o.t.profit,actual:false}}
+const bal=o=>!o.t||o.status==='Cancelled'?0:r2(o.t.total-paidOf(o));
+function profitOf(o){if(!o.t)return{v:0,actual:false};const s=o.sup||{};if(num(s.costUsd)!=null)return{v:r2(o.t.sub-((num(s.costUsd)||0)+(num(s.freightUsd)||0))*(o.t.fx||fx())),actual:true};return{v:o.t.profit,actual:false}}
 const pill=s=>`<span class="pill ${s==='Accepted'||s==='Closed'||s==='Quoted'?'ok':s==='Declined'||s==='Expired'||s==='Cancelled'?'bad':s==='Draft'?'':'out'}">${esc(s)}</span>`;
 
 /* ---------- data layer ---------- */
@@ -94,6 +94,10 @@ async function putSettings(p){S.st={...S.st,...p};render();const{error}=await sb
 async function nextNo(kind){const{data,error}=await sb.rpc('ops_next_number',{p_kind:kind});if(error){dbErr(error);return null}return +data}
 async function fetchAll(t){let all=[],from=0;for(;;){const{data,error}=await sb.from(t).select('id,data').range(from,from+999);if(error)throw error;all=all.concat(data);if(data.length<1000)break;from+=1000}return all}
 async function loadAll(){
+  if(!isAdmin()){
+    const[st,cat,opt,ord,cus,vis]=await Promise.all([sb.rpc('ops_settings_safe'),sb.rpc('ops_catalog_safe'),sb.rpc('ops_options_safe'),sb.rpc('ops_orders_safe'),fetchAll('ops_customers'),fetchAll('ops_visits')]);
+    for(const x of[st,cat,opt,ord])if(x.error)throw x.error;
+    const m=a=>(a||[]).map(x=>({...x.data,id:x.id}));S.st={...DEF,...(st.data||{})};S.cat=m(cat.data);S.opt=m(opt.data);S.ord=m(ord.data);S.cus=m(cus);S.vis=m(vis);S.quo=[];return}
   const[st,cn,...rest]=await Promise.all([sb.from('ops_settings').select('id,data'),sb.from('ops_counters').select('kind,value'),...Object.values(TB).map(fetchAll)]);
   if(st.error)throw st.error;S.st={...DEF,...((st.data.find(x=>x.id==='main')||{}).data||{})};
   (cn.data||[]).forEach(c=>S.cnt[c.kind]=+c.value);
@@ -117,6 +121,7 @@ async function start(session){
   try{await loadAll()}catch(e){note('Could not load your data: '+(e.message||e)+'. Refresh to try again.')}
   subscribe();route();
 }
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ME&&!isAdmin())loadAll().then(()=>{if(M.kind!=='order')render()}).catch(()=>{})});
 function showLogin(msg,mode){
   document.body.classList.add('out');hideModal();const l=$('#login');l.hidden=false;
   const rec=mode==='recover';
@@ -143,13 +148,24 @@ async function copyText(t){try{await navigator.clipboard.writeText(t);toast('Cop
 
 /* ---------- views ---------- */
 function render(){
-  const nav=VIEWS.map(([k,l,s,i])=>`<a href="#${k}" class="${view===k?'on':''}" ${view===k?'aria-current="page"':''}>${i}<span class="l">${l}</span><span class="s">${s}</span></a>`).join('');
-  $('#nav').innerHTML=nav;$('#bnav').innerHTML=VIEWS.filter(v=>v[0]!=='setup').map(([k,l,s,i])=>`<a href="#${k}" class="${view===k?'on':''}" ${view===k?'aria-current="page"':''}>${i}<span class="s">${s}</span></a>`).join('');$('#gear').innerHTML=VIEWS[VIEWS.length-1][3];
+  const VV=VIEWS.filter(v=>isAdmin()||v[0]!=='quotes'),BV=VV.filter(v=>v[0]!=='setup');$('#bnav').style.gridTemplateColumns=`repeat(${BV.length},minmax(0,1fr))`;
+  const nav=VV.map(([k,l,s,i])=>`<a href="#${k}" class="${view===k?'on':''}" ${view===k?'aria-current="page"':''}>${i}<span class="l">${l}</span><span class="s">${s}</span></a>`).join('');
+  $('#nav').innerHTML=nav;$('#bnav').innerHTML=BV.map(([k,l,s,i])=>`<a href="#${k}" class="${view===k?'on':''}" ${view===k?'aria-current="page"':''}>${i}<span class="s">${s}</span></a>`).join('');$('#gear').innerHTML=VIEWS[VIEWS.length-1][3];
   $('#main').innerHTML=({home:vHome,measure:vMeasure,catalog:vCatalog,quotes:vQuotes,orders:vOrders,customers:vCustomers,setup:vSetup})[view]();
 }
-function route(){const h=location.hash.slice(1);view=VIEWS.some(v=>v[0]===h)?h:'home';render();scrollTo(0,0)}
+function route(){const h=location.hash.slice(1);view=VIEWS.some(v=>v[0]===h)&&(isAdmin()||h!=='quotes')?h:'home';render();scrollTo(0,0)}
 
+function vHomeOp(){
+  const act=S.ord.filter(o=>!['Closed','Cancelled'].includes(o.status)),openV=S.vis.filter(v=>v.status!=='Quoted');
+  const cols=OST.slice(0,7).map(s=>{const os=act.filter(o=>o.status===s);return`<div class="col"><h3><span>${esc(s)}</span><span class="muted">${os.length}</span></h3>${os.map(o=>`<button class="ocard" data-act="o-open" data-id="${esc(o.id)}"><b>${esc(cname(o.cusId))}</b><small>${esc(o.no)} · ${plural(o.lines.reduce((t,l)=>t+(+l.qty||1),0),'blind')}</small></button>`).join('')||'<p class="muted" style="font-size:14px">Nothing here</p>'}</div>`}).join('');
+  return`<section class="band hero"><div class="wrap"><h1>${openV.length?plural(openV.length,'site visit')+' in progress':'Ready to measure'}</h1><p class="sub">${fd(today())} · ${esc(ME?ME.email:'')}</p>
+  <div class="figs"><div><b>${openV.length}</b><span>Open site visits</span></div><div><b>${act.length}</b><span>Orders in progress</span></div><div><b>${S.cus.length}</b><span>Customers</span></div><div><b>${S.cat.length}</b><span>Catalog items</span></div></div></div></section>
+  <section class="band"><div class="wrap"><div class="vh"><div><h2>Order status</h2><p class="sub">Tap an order to see where it is and what's on it.</p></div><div class="acts"><button class="btn" data-act="c-new">New customer</button><button class="btn pri" data-act="v-new">New site visit</button></div></div>
+  <div class="pipe" style="margin-top:16px">${cols}</div>
+  <h3>Open site visits</h3>${openV.length?`<ul class="att">${openV.map(v=>`<li><button data-act="v-open" data-id="${esc(v.id)}"><span>${esc(cname(v.cusId))} · ${fd(v.date)}</span><span class="muted nw">${plural(v.windows.length,'window')} →</span></button></li>`).join('')}</ul>`:'<p class="muted">None right now.</p>'}</div></section>`;
+}
 function vHome(){
+  if(!isAdmin())return vHomeOp();
   const t=today(),mon=t.slice(0,7),live=S.ord.filter(o=>o.status!=='Cancelled');
   const owed=live.filter(o=>bal(o)>0.004),owedSum=owed.reduce((s,o)=>s+bal(o),0);
   const openQ=S.quo.filter(q=>['Draft','Sent'].includes(qStatus(q))),openVal=openQ.reduce((s,q)=>s+totals(q).total,0);
@@ -174,15 +190,15 @@ function catRows(){
   const q=U.catQ.toLowerCase(),x=fx();
   const L=S.cat.filter(c=>(U.catT==='All'||c.type===U.catT)&&(!q||[c.code,c.collection,c.colour,c.type,c.opacity,c.supplier].join(' ').toLowerCase().includes(q))).sort((a,b)=>(a.type||'').localeCompare(b.type||'')||(a.collection||'').localeCompare(b.collection||''));
   if(!L.length)return`<div class="empty">${S.cat.length?'No items match.':'No supplier items yet. Add one, or import your supplier price sheet.'}</div>`;
-  return`<table class="stack"><thead><tr><th>Product</th><th>Code</th><th>Colour</th><th>Light</th><th class="num">US$/m²</th><th class="num">CAD/sq ft</th><th>Supplier</th></tr></thead><tbody>${L.map(c=>`<tr ${isAdmin()?`data-act="cat-edit" data-id="${esc(c.id)}" tabindex="0"`:''}><td><b>${esc(c.collection||'—')}</b><br><span class="muted">${esc(c.type)}</span></td><td class="nw">${esc(c.code)}</td><td>${esc(c.colour)}</td><td>${esc(c.opacity)}</td><td class="num">${hasPrice(c)?(+c.price).toFixed(2):'<span class="warn">Needs price</span>'}</td><td class="num">${hasPrice(c)?money(c.price*x/10.7639):''}</td><td>${esc(c.supplier)}</td></tr>`).join('')}</tbody></table>`;
+  return`<table class="stack"><thead><tr><th>Product</th><th>Code</th><th>Colour</th><th>Light</th>${isAdmin()?'<th class="num">US$/m²</th><th class="num">CAD/sq ft</th>':''}<th>Supplier</th></tr></thead><tbody>${L.map(c=>`<tr ${isAdmin()?`data-act="cat-edit" data-id="${esc(c.id)}" tabindex="0"`:''}><td><b>${esc(c.collection||'—')}</b><br><span class="muted">${esc(c.type)}</span></td><td class="nw">${esc(c.code)}</td><td>${esc(c.colour)}</td><td>${esc(c.opacity)}</td>${isAdmin()?`<td class="num">${hasPrice(c)?(+c.price).toFixed(2):'<span class="warn">Needs price</span>'}</td><td class="num">${hasPrice(c)?money(c.price*x/10.7639):''}</td>`:''}<td>${esc(c.supplier)}</td></tr>`).join('')}</tbody></table>`;
 }
 function vCatalog(){
   const types=['All',...new Set(S.cat.map(c=>c.type).filter(Boolean))];
-  return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Supplier catalog</h1><p class="sub">${plural(S.cat.length,'item')} you can order. Prices are the supplier sheet's US$ per m²; CAD at ${fx().toFixed(2)}.</p></div><div class="acts">${isAdmin()?'<button class="btn" data-act="cat-import">Import price sheet</button>':''}<button class="btn" data-act="cat-export">Export CSV</button>${isAdmin()?'<button class="btn pri" data-act="cat-new">Add item</button>':''}</div></div>
+  return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Supplier catalog</h1><p class="sub">${plural(S.cat.length,'item')} you can order.${isAdmin()?` Prices are the supplier sheet's US$ per m²; CAD at ${fx().toFixed(2)}.`:''}</p></div><div class="acts">${isAdmin()?'<button class="btn" data-act="cat-import">Import price sheet</button>':''}${isAdmin()?'<button class="btn" data-act="cat-export">Export CSV</button>':''}${isAdmin()?'<button class="btn pri" data-act="cat-new">Add item</button>':''}</div></div>
   <div class="tools"><input id="catQ" type="search" placeholder="Search code, collection, colour" value="${esc(U.catQ)}" aria-label="Search catalog"><div class="chips">${types.map(t=>`<button class="chip ${U.catT===t?'on':''}" data-act="f-type" data-id="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
   <div id="catList">${catRows()}</div>
-  <div class="vh" style="margin-top:36px"><div><h2>Options and add-ons</h2><p class="sub">Headrails, bottom rails and chains are offered as choices on each window. Add-ons show as tick boxes. Any US$/m² amount is added to the fabric rate.</p></div>${isAdmin()?'<button class="btn" data-act="opt-new">Add option</button>':''}</div>
-  ${S.opt.length?`<table class="stack" style="margin-top:12px"><thead><tr><th>Option</th><th>Choice</th><th>Applies to</th><th class="num">US$/m²</th><th>Notes</th></tr></thead><tbody>${S.opt.slice().sort((a,b)=>gIdx(a)-gIdx(b)||(a.applies||'').localeCompare(b.applies||'')||(a.name||'').localeCompare(b.name||'')).map(o=>`<tr ${isAdmin()?`data-act="opt-edit" data-id="${esc(o.id)}" tabindex="0"`:''}><td><b>${esc(o.name)}</b></td><td>${esc(GL[o.group]||'Add-on')}</td><td>${esc(o.applies||'All')}</td><td class="num">${(+o.adj||0)>=0?'+':''}${(+o.adj||0).toFixed(2)}</td><td class="muted">${esc(o.notes)}</td></tr>`).join('')}</tbody></table>`:'<div class="empty" style="margin-top:12px">No options yet.</div>'}
+  <div class="vh" style="margin-top:36px"><div><h2>Options and add-ons</h2><p class="sub">Headrails, bottom rails and chains are offered as choices on each window. Add-ons show as tick boxes.${isAdmin()?' Any US$/m² amount is added to the fabric rate.':''}</p></div>${isAdmin()?'<button class="btn" data-act="opt-new">Add option</button>':''}</div>
+  ${S.opt.length?`<table class="stack" style="margin-top:12px"><thead><tr><th>Option</th><th>Choice</th><th>Applies to</th>${isAdmin()?'<th class="num">US$/m²</th><th>Notes</th>':''}</tr></thead><tbody>${S.opt.slice().sort((a,b)=>gIdx(a)-gIdx(b)||(a.applies||'').localeCompare(b.applies||'')||(a.name||'').localeCompare(b.name||'')).map(o=>`<tr ${isAdmin()?`data-act="opt-edit" data-id="${esc(o.id)}" tabindex="0"`:''}><td><b>${esc(o.name)}</b></td><td>${esc(GL[o.group]||'Add-on')}</td><td>${esc(o.applies||'All')}</td>${isAdmin()?`<td class="num">${(+o.adj||0)>=0?'+':''}${(+o.adj||0).toFixed(2)}</td><td class="muted">${esc(o.notes)}</td>`:''}</tr>`).join('')}</tbody></table>`:'<div class="empty" style="margin-top:12px">No options yet.</div>'}
   </div></section>`;
 }
 
@@ -197,7 +213,7 @@ function vQuotes(){
   <div class="tools"><input id="qQ" type="search" placeholder="Search number or customer" value="${esc(U.qQ)}" aria-label="Search quotes"><div class="chips">${['Open','Accepted','Closed','All'].map(f=>`<button class="chip ${U.qF===f?'on':''}" data-act="f-q" data-id="${f}">${f==='Closed'?'Declined / expired':f}</button>`).join('')}</div></div><div id="qList">${qRows()}</div></div></section>`;
 }
 
-function oCard(o){const i=OST.indexOf(o.status),b=bal(o);return`<button class="ocard" data-act="o-open" data-id="${esc(o.id)}"><span class="vh" style="align-items:center"><b>${esc(cname(o.cusId))}</b>${pill(o.status)}</span><small>${esc(o.no)} · ${plural(o.lines.reduce((s,l)=>s+(+l.qty||1),0),'blind')} · since ${fd(o.created)}</small><div class="prog">${OST.map((s,j)=>`<i class="${j<=i?'f':''}"></i>`).join('')}</div><span class="vh"><span>${money(o.t.total)}</span><span class="${b>0?'warn':'muted'}">${b>0?'Owes '+money(b):'Paid'}</span></span></button>`}
+function oCard(o){const i=OST.indexOf(o.status),b=bal(o);return`<button class="ocard" data-act="o-open" data-id="${esc(o.id)}"><span class="vh" style="align-items:center"><b>${esc(cname(o.cusId))}</b>${pill(o.status)}</span><small>${esc(o.no)} · ${plural(o.lines.reduce((s,l)=>s+(+l.qty||1),0),'blind')} · since ${fd(o.created)}</small><div class="prog">${OST.map((s,j)=>`<i class="${j<=i?'f':''}"></i>`).join('')}</div>${o.t?`<span class="vh"><span>${money(o.t.total)}</span><span class="${b>0?'warn':'muted'}">${b>0?'Owes '+money(b):'Paid'}</span></span>`:`<small>${(o.sup||{}).eta?'ETA '+fd(o.sup.eta):''}</small>`}</button>`}
 function vOrders(){
   const f=U.oF,L=S.ord.filter(o=>f==='All'||(f==='Active'?!['Closed','Cancelled'].includes(o.status):o.status===f)).sort((a,b)=>(b.created||'').localeCompare(a.created||''));
   const cnt=s=>S.ord.filter(o=>o.status===s).length;
@@ -209,7 +225,7 @@ function vOrders(){
 function cRows(){
   const s=U.cQ.toLowerCase(),L=S.cus.filter(c=>!s||[c.name,c.company,c.phone,c.email,c.address].join(' ').toLowerCase().includes(s)).sort(byName);
   if(!L.length)return`<div class="empty">${S.cus.length?'No customers match.':'No customers yet.'}</div>`;
-  return`<table class="stack"><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th class="num">Quotes</th><th class="num">Orders</th><th class="num">Owes</th></tr></thead><tbody>${L.map(c=>{const os=S.ord.filter(o=>o.cusId===c.id),b=os.reduce((s,o)=>s+bal(o),0);return`<tr data-act="c-open" data-id="${esc(c.id)}" tabindex="0"><td><b>${esc(c.name)}</b>${c.company?`<br><span class="muted">${esc(c.company)}</span>`:''}</td><td class="nw">${esc(c.phone)}</td><td>${esc(c.email)}</td><td class="num">${S.quo.filter(q=>q.cusId===c.id).length}</td><td class="num">${os.length}</td><td class="num ${b>0?'warn':''}">${b>0?money(b):''}</td></tr>`}).join('')}</tbody></table>`;
+  return`<table class="stack"><thead><tr><th>Name</th><th>Phone</th><th>Email</th>${isAdmin()?'<th class="num">Quotes</th>':''}<th class="num">Orders</th>${isAdmin()?'<th class="num">Owes</th>':''}</tr></thead><tbody>${L.map(c=>{const os=S.ord.filter(o=>o.cusId===c.id),b=os.reduce((s,o)=>s+bal(o),0);return`<tr data-act="c-open" data-id="${esc(c.id)}" tabindex="0"><td><b>${esc(c.name)}</b>${c.company?`<br><span class="muted">${esc(c.company)}</span>`:''}</td><td class="nw">${esc(c.phone)}</td><td>${esc(c.email)}</td>${isAdmin()?`<td class="num">${S.quo.filter(q=>q.cusId===c.id).length}</td>`:''}<td class="num">${os.length}</td>${isAdmin()?`<td class="num ${b>0?'warn':''}">${b>0?money(b):''}</td>`:''}</tr>`}).join('')}</tbody></table>`;
 }
 function vCustomers(){return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Customers</h1><p class="sub">Contacts, their quotes and what they still owe.</p></div><button class="btn pri" data-act="c-new">Add customer</button></div><div class="tools"><input id="cQ" type="search" placeholder="Search name, phone, address" value="${esc(U.cQ)}" aria-label="Search customers"></div><div id="cList">${cRows()}</div></div></section>`}
 
@@ -290,10 +306,10 @@ function openCus(id){
   const vs=id?S.vis.filter(v=>v.cusId===id):[],qs=id?S.quo.filter(q=>q.cusId===id):[],os=id?S.ord.filter(o=>o.cusId===id):[];
   const f=(k,l,cl='')=>`<label class="${cl}">${l}<input id="cu-${k}" value="${esc(c[k])}"></label>`;
   showModal(head('Customer',id?c.name:'New customer')+`<div class="mb"><div class="grid g3">${f('name','Name on quotes')}${f('company','Company (optional)')}${f('phone','Phone')}${f('email','Email')}<label class="span2">Address<textarea id="cu-address" rows="2">${esc(c.address)}</textarea></label><label class="full">Notes<textarea id="cu-notes" rows="2">${esc(c.notes)}</textarea></label></div>
-  ${id?`<h3>Quotes</h3>${qs.length?`<ul class="att">${qs.map(q=>`<li><button data-act="q-open" data-id="${esc(q.id)}"><span>${esc(q.no)} · ${fd(q.date)} · ${money(totals(q).total)}</span>${pill(qStatus(q))}</button></li>`).join('')}</ul>`:'<p class="muted">None yet.</p>'}
+  ${id?`${isAdmin()?`<h3>Quotes</h3>`:''}${!isAdmin()?'':qs.length?`<ul class="att">${qs.map(q=>`<li><button data-act="q-open" data-id="${esc(q.id)}"><span>${esc(q.no)} · ${fd(q.date)} · ${money(totals(q).total)}</span>${pill(qStatus(q))}</button></li>`).join('')}</ul>`:'<p class="muted">None yet.</p>'}
   <h3>Site visits</h3>${vs.length?`<ul class="att">${vs.map(v=>`<li><button data-act="v-open" data-id="${esc(v.id)}"><span>${fd(v.date)} · ${plural(v.windows.length,'window')}</span>${pill(v.status)}</button></li>`).join('')}</ul>`:'<p class="muted">None yet.</p>'}
-  <h3>Orders</h3>${os.length?`<ul class="att">${os.map(o=>`<li><button data-act="o-open" data-id="${esc(o.id)}"><span>${esc(o.no)} · ${money(o.t.total)}${bal(o)>0?' · owes '+money(bal(o)):''}</span>${pill(o.status)}</button></li>`).join('')}</ul>`:'<p class="muted">None yet.</p>'}`:''}</div>
-  <div class="mf"><span>${id&&isAdmin()?'<button class="btn danger ghost" data-act="c-del">Delete</button>':''}</span><div class="acts">${id?`<button class="btn" data-act="v-new" data-id="${esc(id)}">Site visit</button><button class="btn" data-act="q-new" data-id="${esc(id)}">New quote</button>`:''}<button class="btn pri" data-act="c-save">Save customer</button></div></div>`);
+  <h3>Orders</h3>${os.length?`<ul class="att">${os.map(o=>`<li><button data-act="o-open" data-id="${esc(o.id)}"><span>${esc(o.no)}${o.t?' · '+money(o.t.total):''}${bal(o)>0?' · owes '+money(bal(o)):''}</span>${pill(o.status)}</button></li>`).join('')}</ul>`:'<p class="muted">None yet.</p>'}`:''}</div>
+  <div class="mf"><span>${id&&isAdmin()?'<button class="btn danger ghost" data-act="c-del">Delete</button>':''}</span><div class="acts">${id?`<button class="btn" data-act="v-new" data-id="${esc(id)}">Site visit</button>${isAdmin()?`<button class="btn" data-act="q-new" data-id="${esc(id)}">New quote</button>`:''}`:''}<button class="btn pri" data-act="c-save">Save customer</button></div></div>`);
 }
 async function saveCus(){const o={...(M.id?CUS(M.id):{}),id:M.id||uid('c')};for(const k of['name','company','phone','email','address','notes'])o[k]=val('cu-'+k);if(!o.name){toast('Add a name');return}hideModal();await put('cus',o);toast('Customer saved')}
 async function delCus(){const used=S.quo.some(q=>q.cusId===M.id)||S.ord.some(o=>o.cusId===M.id);if(!(await ask(used?'This customer has quotes or orders, which will show "No customer". Delete anyway?':'Delete this customer?','Delete')))return;const id=M.id;hideModal();del('cus',id)}
@@ -313,7 +329,7 @@ function picker(o){
   const adj=x=>+x.adj?` (${x.adj>0?'+':''}${(+x.adj).toFixed(2)}/m²)`:'';
   let h=`<label>Blind type<select data-p="type">${so([['','Choose…'],...types.map(x=>[x,x])],t)}</select></label>`;
   h+=`<label>Fabric / collection<select data-p="coll" ${t?'':'disabled'}>${so([['','Choose…'],...colls.map(x=>[x,x]),['__other','Not in catalog']],c)}</select></label>`;
-  h+=c==='__other'?`<label>Fabric and colour<input data-p="custom" value="${esc(o.custom)}" placeholder="e.g. Linen blackout, grey"></label>`:`<label>Colour<select data-p="itemId" ${c?'':'disabled'}>${so([['','Choose…'],...items.map(x=>[x.id,(x.colour||'—')+(x.code?' · '+x.code:'')+(hasPrice(x)?'':' (no price)')])],o.itemId||'')}</select></label>`;
+  h+=c==='__other'?`<label>Fabric and colour<input data-p="custom" value="${esc(o.custom)}" placeholder="e.g. Linen blackout, grey"></label>`:`<label>Colour<select data-p="itemId" ${c?'':'disabled'}>${so([['','Choose…'],...items.map(x=>[x.id,(x.colour||'—')+(x.code?' · '+x.code:'')+(hasPrice(x)||!isAdmin()?'':' (no price)')])],o.itemId||'')}</select></label>`;
   for(const g of GROUPS){const L=ops.filter(x=>x.group===g);if(!L.length)continue;const cur=(o.opts||[]).find(id=>L.some(x=>x.id===id))||'';h+=`<label>${GL[g]}<select data-pg="${g}">${so([['','Not chosen'],...L.map(x=>[x.id,x.name+adj(x)])],cur)}</select></label>`}
   const oth=ops.filter(x=>!GROUPS.includes(x.group));
   return`<div class="grid g3">${h}</div>${oth.length?`<div class="opts">${oth.map(x=>`<label class="ck"><input type="checkbox" data-po value="${esc(x.id)}" ${(o.opts||[]).includes(x.id)?'checked':''}>${esc(x.name)}<span class="muted">${adj(x)}</span></label>`).join('')}</div>`:''}`;
@@ -445,7 +461,7 @@ const winsHtml=()=>M.v.windows.map(winHtml).join('');
 const vState=t=>{const e=$('#vstate');if(e)e.textContent=plural(M.v.windows.length,'window')+' · '+t};
 function visitHtml(){
   const v=M.v,qt=v.quoteId&&S.quo.find(q=>q.id===v.quoteId);
-  return head('Site visit',v.cusId?cname(v.cusId):'New site visit',v.status==='Quoted'&&qt?'Quoted in '+qt.no:'')+`<div class="mb">
+  return head('Site visit',v.cusId?cname(v.cusId):'New site visit',v.status==='Quoted'?(qt?'Quoted in '+qt.no:'Quoted'):'')+`<div class="mb">
   <div class="grid g4"><label class="span2">Customer<span class="row"><select data-v="cusId"><option value="">Choose a customer…</option>${S.cus.slice().sort(byName).map(c=>`<option value="${esc(c.id)}" ${c.id===v.cusId?'selected':''}>${esc(c.name)}${c.company?' ('+esc(c.company)+')':''}</option>`).join('')}</select><button class="btn" data-act="v-newcus">New</button></span></label>
   <label>Visit date<input type="date" data-v="date" value="${esc(v.date)}"></label><label>Measuring in<select data-v="unit">${[['cm','cm'],['in','inches'],['mm','mm']].map(([k,l])=>`<option value="${k}" ${v.unit===k?'selected':''}>${l}</option>`).join('')}</select></label>
   <label class="span2">Site address<input data-v="address" value="${esc(v.address)}"></label><label class="span2">Measured by<input data-v="by" value="${esc(v.by)}"></label>
@@ -453,7 +469,7 @@ function visitHtml(){
   <div id="newcus"></div><h3>Windows</h3><p class="muted" style="font-size:14px;margin:-4px 0 10px">Inches can be typed as 54 1/8. Changes save by themselves.</p>
   <div id="wins">${winsHtml()}</div><button class="btn" data-act="v-wadd">+ Add window</button>
   ${v.isNew?'':'<p style="margin-top:28px"><button class="btn ghost danger" data-act="v-del">Delete this site visit</button></p>'}</div>
-  <div class="mf"><span class="muted" id="vstate">${plural(v.windows.length,'window')}${v.isNew?'':' · Saved'}</span><div class="acts"><button class="btn" data-act="v-copy">Copy summary</button>${qt?`<button class="btn" data-act="q-open" data-id="${esc(qt.id)}">Open quote</button>`:'<button class="btn" data-act="v-quote">Make quote</button>'}<button class="btn pri" data-act="v-save">Save</button></div></div>`;
+  <div class="mf"><span class="muted" id="vstate">${plural(v.windows.length,'window')}${v.isNew?'':' · Saved'}</span><div class="acts"><button class="btn" data-act="v-copy">Copy summary</button>${!isAdmin()?'':qt?`<button class="btn" data-act="q-open" data-id="${esc(qt.id)}">Open quote</button>`:'<button class="btn" data-act="v-quote">Make quote</button>'}<button class="btn pri" data-act="v-save">Save</button></div></div>`;
 }
 function touch(){M.dirty=true;vState('Not saved yet');const v=M.v;clearTimeout(M.t);M.t=setTimeout(()=>{if(M.kind==='visit'&&M.v===v&&M.dirty&&(v.cusId||visHas(v)))saveVisit(true)},1500)}
 function visInput(el){
@@ -483,7 +499,16 @@ async function visitQuote(){
 }
 
 /* ---------- orders ---------- */
-function openOrder(id){const o=S.ord.find(x=>x.id===id);if(!o)return;M={kind:'order',id};showModal(orderHtml(o))}
+function openOrder(id){const o=S.ord.find(x=>x.id===id);if(!o)return;M={kind:'order',id};showModal(isAdmin()?orderHtml(o):orderHtmlOp(o))}
+function orderHtmlOp(o){
+  const i=OST.indexOf(o.status),s=o.sup||{},c=CUS(o.cusId)||{};
+  return head('Order '+o.no,c.name||'No customer','Started '+fd(o.created))+`<div class="mb">
+  ${o.status==='Cancelled'?'<p class="pill bad">Cancelled</p>':`<ol class="steps">${OST.map((st,j)=>`<li class="${j<i?'done':j===i?'cur':''}"><button tabindex="-1" style="cursor:default" aria-current="${j===i}">${esc(st)}</button></li>`).join('')}</ol>`}
+  <div class="kv"><div><span>Status</span><b>${esc(o.status)}</b></div><div><span>Shipping</span><b>${esc(s.method||'—')}</b></div><div><span>ETA</span><b>${s.eta?fd(s.eta):'—'}</b></div>${s.tracking?`<div><span>Tracking</span><b style="font-size:16px">${esc(s.tracking)}</b></div>`:''}</div>
+  <h3>History</h3><ul class="hist">${(o.history||[]).slice().reverse().map(h=>`<li><time>${fd(h.d)}</time><b>${esc(h.s)}</b></li>`).join('')}</ul>
+  <h3>Blinds on this order</h3><table class="stack"><thead><tr><th>Room</th><th>Product</th><th>Production size</th><th>Mount / control</th><th class="num">Qty</th></tr></thead><tbody>${o.lines.map(l=>`<tr><td><b>${esc(l.room||'—')}</b></td><td>${esc(l.label)}${l.spec?'<br><span class="muted">'+esc(l.spec)+'</span>':''}${(l.opts||[]).length?'<br><span class="muted">'+esc(l.opts.join(', '))+'</span>':''}</td><td class="nw">${l.w&&l.h?`${l.w} × ${l.h} mm<br><span class="muted">${inch(l.w)} × ${inch(l.h)}</span>`:'<span class="warn">Size to confirm</span>'}</td><td>${esc([l.mount,l.side==='Motor'?'Motorized':l.side?'Chain '+l.side:''].filter(Boolean).join(' · '))}</td><td class="num">${esc(l.qty)}</td></tr>`).join('')}</tbody></table></div>
+  <div class="mf"><span class="muted">Only the admin can change an order.</span><div class="acts"><button class="btn" data-act="close">Close</button></div></div>`;
+}
 function orderHtml(o){
   const c=CUS(o.cusId)||{},paid=paidOf(o),b=bal(o),i=OST.indexOf(o.status),next=OST[i+1],s=o.sup||{},pr=profitOf(o),cx=o.status==='Cancelled';
   const f=(k,l,a='')=>`<label>${l}<input id="su-${k}" value="${esc(s[k])}" ${a}></label>`;
@@ -583,7 +608,8 @@ const ACT={close:()=>closeModal(),go:v=>{location.hash=v},
 'v-wdup':i=>{const W=M.v.windows;W.splice(+i+1,0,{...clone(W[+i]),wid:uid('w'),room:''});$('#wins').innerHTML=winsHtml();touch()},
 'v-wdel':async i=>{if(M.v.windows.length<2){toast('Keep at least one window');return}if(!(await ask('Remove window '+(+i+1)+'?','Remove')))return;M.v.windows.splice(+i,1);$('#wins').innerHTML=winsHtml();touch()},
 'c-new':()=>openCus(),'c-open':id=>openCus(id),'c-save':saveCus,'c-del':delCus,'st-save':saveSetup,'st-backup':backup,'pw-save':savePw,'sign-out':async()=>{await sb.auth.signOut();ME=null;if(live)sb.removeChannel(live);live=null;showLogin()}};
-document.addEventListener('click',e=>{const a=e.target.closest('[data-act]');if(!a||a.disabled)return;const f=ACT[a.dataset.act];if(f){e.preventDefault();f(a.dataset.id)}});
+const ADMIN_ONLY=new Set(['cat-new','cat-edit','cat-save','cat-del','cat-import','cat-doimport','cat-export','opt-new','opt-edit','opt-save','opt-del','q-new','q-open','q-save','q-pdf','q-copy','q-accept','q-del','v-quote','o-next','o-set','o-pay','o-paydel','o-inv','o-invpdf','o-qpdf','o-csv','o-sup','o-cancel','o-del','c-del','st-save','st-backup']);
+document.addEventListener('click',e=>{const a=e.target.closest('[data-act]');if(!a||a.disabled)return;if(ADMIN_ONLY.has(a.dataset.act)&&!isAdmin()){e.preventDefault();toast('Only the admin can do this.');return}const f=ACT[a.dataset.act];if(f){e.preventDefault();f(a.dataset.id)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#modal').hidden&&$('#ask').hidden)closeModal();if(e.key==='Enter'&&e.target.matches('tr[data-act]'))e.target.click()});
 $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()});
 document.addEventListener('input',e=>{
