@@ -141,3 +141,8 @@ pre,.scroll{overflow-x:auto}
 .err{color:var(--warn);font-size:14px;min-height:20px}
 body.out .top,body.out main,body.out #bnav{display:none}
 @media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start!important}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut);font-size:13px}.stack td:empty{display:none}}
+
+/* bottom bar stays visible, even with a window open */
+@media(max-width:1100px){#modal{bottom:calc(57px + env(safe-area-inset-bottom))}#bnav{z-index:55}#ask{z-index:70}}
+@media(max-width:700px){.sheet{height:100%}.mf{padding-bottom:12px}}
+@media(min-width:701px) and (max-width:1100px){.sheet{max-height:100%}}

@@ -701,6 +701,7 @@ document.addEventListener('input',e=>{
   $('#lc'+i).innerHTML=lineCalcText(l);updSum();
 });
 addEventListener('hashchange',route);
+document.addEventListener('click',async e=>{const a=e.target.closest('#bnav a,#nav a,.brand,#gear');if(!a||$('#modal').hidden)return;e.preventDefault();e.stopPropagation();await closeModal();if(!$('#modal').hidden)return;const h=a.getAttribute('href')||'';if(h&&h!==location.hash)location.hash=h;else route()},true);
 let LOGO=null;try{fetch(ASSET+'logo.png').then(r=>r.ok?r.blob():null).then(b=>{if(!b)return;const fr=new FileReader();fr.onload=()=>{LOGO=fr.result};fr.readAsDataURL(b)}).catch(()=>{})}catch(e){}
 document.body.classList.add('out');boot();
 }
