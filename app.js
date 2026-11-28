@@ -218,7 +218,7 @@ function vCatalog(){
   <div class="tools"><input id="catQ" type="search" placeholder="Search code, collection, colour" value="${esc(U.catQ)}" aria-label="Search catalog"><div class="chips">${types.map(t=>`<button class="chip ${U.catT===t?'on':''}" data-act="f-type" data-id="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
   <div id="catList">${catRows()}</div>
   <div class="vh" style="margin-top:36px"><div><h2>Options and add-ons</h2><p class="sub">Headrails, bottom rails and chains are offered as choices on each window. Add-ons show as tick boxes.${isAdmin()?' Amounts are in CAD. A per-m² amount is added to the fabric rate.':''}</p></div>${isAdmin()?'<button class="btn" data-act="opt-new">Add option</button>':''}</div>
-  ${S.opt.length?`<table class="stack" style="margin-top:12px"><thead><tr><th>Option</th><th>Choice</th><th>Applies to</th>${isAdmin()?'<th class="num">CAD</th><th>Notes</th>':''}</tr></thead><tbody>${S.opt.slice().sort((a,b)=>gIdx(a)-gIdx(b)||(a.applies||'').localeCompare(b.applies||'')||(a.name||'').localeCompare(b.name||'')).map(o=>`<tr ${isAdmin()?`data-act="opt-edit" data-id="${esc(o.id)}" tabindex="0"`:''}><td><b>${esc(o.name)}</b></td><td>${esc(GL[o.group]||'Add-on')}</td><td>${esc(o.applies||'All')}</td>${isAdmin()?`<td class="num">${sgn((+o.adj||0)*fx())}${UNIT[o.unit||'sqm']}</td><td class="muted">${esc(o.notes)}</td>`:''}</tr>`).join('')}</tbody></table>`:'<div class="empty" style="margin-top:12px">No options yet.</div>'}
+  ${S.opt.length?`<table class="stack" style="margin-top:12px"><thead><tr><th>Option</th><th>Choice</th><th>Applies to</th>${isAdmin()?'<th class="num">CAD</th><th>Notes</th>':''}</tr></thead><tbody>${S.opt.slice().sort((a,b)=>gIdx(a)-gIdx(b)||(a.applies||'').localeCompare(b.applies||'')||(a.name||'').localeCompare(b.name||'')).map(o=>`<tr ${isAdmin()?`data-act="opt-edit" data-id="${esc(o.id)}" tabindex="0"`:''}><td><b>${esc(o.name)}</b></td><td>${esc(GL[o.group]||'Add-on')}</td><td>${esc(String(o.applies||'All').split(',').map(x=>x.trim()).filter(Boolean).join(', '))}</td>${isAdmin()?`<td class="num">${sgn((+o.adj||0)*fx())}${UNIT[o.unit||'sqm']}</td><td class="muted">${esc(o.notes)}</td>`:''}</tr>`).join('')}</tbody></table>`:'<div class="empty" style="margin-top:12px">No options yet.</div>'}
   </div></section>`;
 }
 
@@ -701,6 +701,7 @@ document.addEventListener('input',e=>{
   $('#lc'+i).innerHTML=lineCalcText(l);updSum();
 });
 addEventListener('hashchange',route);
+{const th=()=>{const t=document.querySelector('.top');if(t&&t.offsetHeight)document.documentElement.style.setProperty('--toph',t.offsetHeight+'px')};try{new ResizeObserver(th).observe(document.querySelector('.top'))}catch(e){addEventListener('resize',th)}th()}
 document.addEventListener('click',async e=>{const a=e.target.closest('#bnav a,#nav a,.brand,#gear');if(!a||$('#modal').hidden)return;e.preventDefault();e.stopPropagation();await closeModal();if(!$('#modal').hidden)return;const h=a.getAttribute('href')||'';if(h&&h!==location.hash)location.hash=h;else route()},true);
 let LOGO=null;try{fetch(ASSET+'logo.png').then(r=>r.ok?r.blob():null).then(b=>{if(!b)return;const fr=new FileReader();fr.onload=()=>{LOGO=fr.result};fr.readAsDataURL(b)}).catch(()=>{})}catch(e){}
 document.body.classList.add('out');boot();
