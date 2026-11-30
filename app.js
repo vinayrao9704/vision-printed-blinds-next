@@ -182,11 +182,12 @@ function vHome(){
   const att=[];
   S.quo.forEach(q=>{const s=qStatus(q);if(s==='Expired')att.push([`${q.no} for ${cname(q.cusId)} expired ${fd(q.valid)}`,'Follow up','q-open',q.id]);else if(s==='Sent'&&q.valid<=addDays(t,7))att.push([`${q.no} for ${cname(q.cusId)} expires ${fd(q.valid)}`,'Follow up','q-open',q.id])});
   live.forEach(o=>{const b=bal(o),pr=profitOf(o);if(['Installed','Closed'].includes(o.status)&&b>0)att.push([`Collect ${money(b)} from ${cname(o.cusId)}`,o.no,'o-open',o.id]);if(['Installed','Closed'].includes(o.status)&&!o.invoiceNo)att.push([`No invoice yet for ${o.no}`,'Create','o-open',o.id]);if(OST.indexOf(o.status)>=1&&OST.indexOf(o.status)<4&&!(o.sup||{}).ref)att.push([`Add supplier PI for ${o.no}`,'Supplier','o-open',o.id]);if(OST.indexOf(o.status)>=1&&o.status!=='Closed'&&(pr.noFr||!pr.actual))att.push([`Add Hande ${pr.actual?'freight':'cost and freight'} for ${o.no} so profit is right`,'Supplier','o-open',o.id])});
-  S.vis.filter(v=>v.status!=='Quoted').forEach(v=>att.push([`Site visit for ${cname(v.cusId)} (${fd(v.date)}) not quoted yet`,'Make quote','v-open',v.id]));
   const np=S.cat.filter(c=>!hasPrice(c)).length;if(np)att.push([`${plural(np,'catalog item')} with no sheet price`,'Add prices','go','catalog']);
   const since=o=>{const h=(o.history||[]).filter(x=>x.s===o.status).pop(),d=h?h.d:o.created;if(!d)return'';const n=Math.round((new Date(t+'T12:00')-new Date(d+'T12:00'))/864e5);return n<=0?'since today':n===1?'since yesterday':`${n} days`};
   const blinds=o=>(o.lines||[]).reduce((s,l)=>s+(+l.qty||1),0);
   const groups=OST.slice(0,7).map((st,i)=>{const os=act.filter(o=>o.status===st);if(!os.length)return'';return`<div class="ogrp"><h3><span class="dot" style="--p:${i/6}"></span>${esc(st)}<span class="muted">${os.length}</span></h3>${os.map(o=>{const b=bal(o),eta=(o.sup||{}).eta;return`<button class="orow" data-act="o-open" data-id="${esc(o.id)}"><span class="l"><b>${esc(cname(o.cusId))}</b><small>${esc(o.no)} · ${plural(blinds(o),'blind')} · ${since(o)}${eta?' · ETA '+fd(eta):''}</small><span class="mini" aria-hidden="true">${OST.slice(0,7).map((x,j)=>`<i class="${j<=i?'on':''}"></i>`).join('')}</span></span><span class="r"><b>${money(o.t.total)}</b><small class="${b>0.004?'warn':''}">${b>0.004?'owes '+money(b):'paid'}</small></span></button>`}).join('')}</div>`}).join('');
+  const meas=measured(),inq=inQuote(),grp=(name,n,rows)=>`<div class="ogrp"><h3><span class="dot" style="--p:0;background:var(--mut)"></span>${esc(name)}<span class="muted">${n}</span></h3>${rows}</div>`;
+  const pre=(meas.length?grp('Measured',meas.length,meas.map(v=>`<button class="orow" data-act="v-open" data-id="${esc(v.id)}"><span class="l"><b>${esc(cname(v.cusId)||'No customer yet')}</b><small>Visited ${fd(v.date)} · ${plural((v.windows||[]).length,'window')} · not quoted yet</small></span><span class="r"><small class="link">Make quote →</small></span></button>`).join('')):'')+(inq.length?grp('In quote',inq.length,inq.map(q=>`<button class="orow" data-act="q-open" data-id="${esc(q.id)}"><span class="l"><b>${esc(cname(q.cusId))}</b><small>${esc(q.no)} · ${plural(blindsQ(q),'blind')} · ${esc(qStatus(q))} · valid until ${fd(q.valid)}</small></span><span class="r"><b>${money(totals(q).total)}</b><small class="link">Open to accept</small></span></button>`).join('')):'');
   const closed=live.filter(o=>o.status==='Closed').length;
   const fig=(v,l,sub,cls='')=>`<div><b class="${cls}">${v}</b><span>${l}</span>${sub?`<small>${sub}</small>`:''}</div>`;
   return`<section class="band hero"><div class="wrap"><p class="sub">${fd(t)}</p><h1>${title}</h1>
@@ -200,8 +201,8 @@ function vHome(){
   ${fig(String(act.length),'Orders in progress',closed?plural(closed,'order')+' closed':'None closed yet')}
   ${fig(money(avg),'Average order',money(yr)+' sold in '+t.slice(0,4))}
   </div></div></section>
-  <section class="band"><div class="wrap"><div class="vh"><div><h2>Current orders</h2><p class="sub">${act.length?'Grouped by where each order is now. Tap one to update it.':'No orders in progress.'}</p></div><div class="acts"><button class="btn" data-act="v-new">New site visit</button><button class="btn pri" data-act="q-new">New quote</button></div></div>
-  ${groups}${closed?`<p style="margin-top:8px"><button class="btn sm ghost" data-act="go" data-id="orders">See ${plural(closed,'closed order')} →</button></p>`:''}
+  <section class="band"><div class="wrap"><div class="vh"><div><h2>Current jobs</h2><p class="sub">${act.length||meas.length||inq.length?'Every job from measurement to installation, grouped by where it is now. Tap one to open it.':'Nothing in progress. Start with a site visit.'}</p></div><div class="acts"><button class="btn" data-act="v-new">New site visit</button><button class="btn pri" data-act="q-new">New quote</button></div></div>
+  ${pre}${groups}${closed?`<p style="margin-top:8px"><button class="btn sm ghost" data-act="go" data-id="orders">See ${plural(closed,'closed order')} →</button></p>`:''}
   <h3 style="margin-top:28px">Needs attention</h3>${att.length?`<ul class="att">${att.map(a=>`<li><button data-act="${a[2]}" data-id="${esc(a[3])}"><span>${esc(a[0])}</span><span class="muted nw">${esc(a[1])} →</span></button></li>`).join('')}</ul>`:'<p class="muted">All clear.</p>'}</div></section>`;
 }
 
@@ -234,12 +235,23 @@ function vQuotes(){
 }
 
 function oCard(o){const i=OST.indexOf(o.status),b=bal(o);return`<button class="ocard" data-act="o-open" data-id="${esc(o.id)}"><span class="vh" style="align-items:center"><b>${esc(cname(o.cusId))}</b>${pill(o.status)}</span><small>${esc(o.no)} · ${plural(o.lines.reduce((s,l)=>s+(+l.qty||1),0),'blind')} · since ${fd(o.created)}</small><div class="prog">${OST.map((s,j)=>`<i class="${j<=i?'f':''}"></i>`).join('')}</div>${o.t?`<span class="vh"><span>${money(o.t.total)}</span><span class="${b>0?'warn':'muted'}">${b>0?'Owes '+money(b):'Paid'}</span></span>`:`<small>${(o.sup||{}).eta?'ETA '+fd(o.sup.eta):''}</small>`}</button>`}
+const blindsQ=q=>(q.lines||[]).reduce((s,l)=>s+(parseInt(l.qty)||1),0);
+const measured=()=>S.vis.filter(v=>v.status!=='Quoted').sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+const inQuote=()=>isAdmin()?S.quo.filter(q=>['Draft','Sent'].includes(qStatus(q))).sort((a,b)=>(b.date||'').localeCompare(a.date||'')):[];
+function vCard(v){return`<button class="ocard" data-act="v-open" data-id="${esc(v.id)}"><span class="vh" style="align-items:center"><b>${esc(cname(v.cusId)||'No customer yet')}</b><span class="pill">Measured</span></span><small>Visited ${fd(v.date)} · ${plural((v.windows||[]).length,'window')}${v.address?' · '+esc(v.address):''}</small><span class="vh"><span class="muted">Not quoted yet</span>${isAdmin()?'<span class="link">Make quote →</span>':''}</span></button>`}
+function qCard(q){const t=totals(q);return`<button class="ocard" data-act="q-open" data-id="${esc(q.id)}"><span class="vh" style="align-items:center"><b>${esc(cname(q.cusId))}</b>${pill(qStatus(q))}</span><small>${esc(q.no)} · ${plural(blindsQ(q),'blind')} · valid until ${fd(q.valid)}</small><span class="vh"><span>${money(t.total)}</span><span class="link">Open to accept →</span></span></button>`}
 function vOrders(){
-  const f=U.oF,L=S.ord.filter(o=>f==='All'||(f==='Active'?!['Closed','Cancelled'].includes(o.status):o.status===f)).sort((a,b)=>(b.created||'').localeCompare(a.created||''));
-  const cnt=s=>S.ord.filter(o=>o.status===s).length;
-  return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Orders</h1><p class="sub">Every confirmed order, from the supplier PI to installation and final payment.</p></div></div>
-  <div class="tools"><div class="chips">${['Active',...OST,'Cancelled','All'].filter(s=>['Active','All'].includes(s)||cnt(s)).map(s=>`<button class="chip ${f===s?'on':''}" data-act="f-o" data-id="${esc(s)}">${esc(s)}${!['Active','All'].includes(s)?' '+cnt(s):''}</button>`).join('')}</div></div>
-  ${L.length?`<div class="cards">${L.map(oCard).join('')}</div>`:'<div class="empty">No orders here. Accept a quote to start one.</div>'}</div></section>`;
+  const f=U.oF,adm=isAdmin(),meas=measured(),inq=inQuote();
+  const ords=st=>S.ord.filter(o=>o.status===st).sort((a,b)=>(b.created||'').localeCompare(a.created||''));
+  const PRE=['Measured',...(adm?['In quote']:[])],cnt=st=>st==='Measured'?meas.length:st==='In quote'?inq.length:ords(st).length;
+  const cards=st=>st==='Measured'?meas.map(vCard).join(''):st==='In quote'?inq.map(qCard).join(''):ords(st).map(oCard).join('');
+  let body;
+  if(f==='Active'){const live=[...PRE,...OST.filter(x=>x!=='Closed')].filter(cnt);body=live.length?live.map(st=>`<h3 class="stg">${esc(st)}<span class="muted">${cnt(st)}</span></h3><div class="cards">${cards(st)}</div>`).join(''):'<div class="empty">Nothing in progress. Start with a site visit.</div>'}
+  else if(f==='All'){const L=S.ord.slice().sort((a,b)=>(b.created||'').localeCompare(a.created||''));body=L.length?`<div class="cards">${L.map(oCard).join('')}</div>`:'<div class="empty">No orders yet. Accept a quote to start one.</div>'}
+  else body=cnt(f)?`<div class="cards">${cards(f)}</div>`:'<div class="empty">Nothing here.</div>';
+  return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Orders</h1><p class="sub">Every job, from measurement and quote to installation and final payment. Tap a card to open it.</p></div>${adm?'<div class="acts"><button class="btn" data-act="v-new">New site visit</button><button class="btn pri" data-act="q-new">New quote</button></div>':''}</div>
+  <div class="tools"><div class="chips">${['Active',...PRE,...OST,'Cancelled','All'].filter(x=>['Active','All'].includes(x)||cnt(x)).map(x=>`<button class="chip ${f===x?'on':''}" data-act="f-o" data-id="${esc(x)}">${esc(x)}${!['Active','All'].includes(x)?' '+cnt(x):''}</button>`).join('')}</div></div>
+  ${body}</div></section>`;
 }
 
 function cRows(){
@@ -446,7 +458,7 @@ function frHtml(){
 }
 function quoteHtml(){
   const q=M.q,o=q.orderId&&S.ord.find(x=>x.id===q.orderId);
-  return head('Quote',q.no||'New quote',q.isNew?'':'Status: '+qStatus(q))+`<div class="mb">
+  return head('Quote',q.no||'New quote',q.isNew?'':'Status: '+qStatus(q))+`<div class="mb">${o?`<div class="accept done"><span><b>Accepted.</b> Order ${esc(o.no)} is at <b>${esc(o.status)}</b>.</span><button class="btn" data-act="o-open" data-id="${esc(o.id)}">Open order</button></div>`:`<div class="accept"><span><b>Customer said yes?</b> Start the order to track it from the supplier to installation.</span><button class="btn pri" data-act="q-accept">Customer accepted → start order</button></div>`}
   <div class="grid g4"><label class="span2">Customer<span class="row"><select data-q="cusId"><option value="">Choose a customer…</option>${S.cus.slice().sort(byName).map(c=>`<option value="${esc(c.id)}" ${c.id===q.cusId?'selected':''}>${esc(c.name)}${c.company?' ('+esc(c.company)+')':''}</option>`).join('')}</select><button class="btn" data-act="q-newcus">New</button></span></label>
   <label>Quote date<input type="date" data-q="date" value="${esc(q.date)}"></label><label>Valid until<input type="date" data-q="valid" value="${esc(q.valid)}"></label>
   <label>Status<select data-q="status">${QST.map(s=>`<option ${s===q.status?'selected':''}>${s}</option>`).join('')}</select></label><label>Quote number<input data-q="no" value="${esc(q.no)}" placeholder="Given when you save"></label></div>
@@ -457,7 +469,7 @@ function quoteHtml(){
   <label class="span2">Notes printed on the quote<textarea data-q="notes" rows="2">${esc(q.notes)}</textarea></label><label class="full">Internal notes (never printed)<textarea data-q="internal" rows="2">${esc(q.internal)}</textarea></label></div>
   <div class="box" id="frbox" style="margin-top:16px">${frHtml()}</div>
   <div id="qsum">${qSum()}</div>${q.isNew?'':'<p style="margin-top:28px"><button class="btn ghost danger" data-act="q-del">Delete this quote</button></p>'}</div>
-  <div class="mf"><div class="mini" id="qmini">${qMini()}</div><div class="acts"><button class="btn" data-act="q-copy">Copy email</button><button class="btn" data-act="q-pdf">Quote PDF</button>${o?`<button class="btn" data-act="o-open" data-id="${esc(o.id)}">Open order</button>`:'<button class="btn" data-act="q-accept">Accepted → order</button>'}<button class="btn pri" data-act="q-save">Save</button></div></div>`;
+  <div class="mf"><div class="mini" id="qmini">${qMini()}</div><div class="acts"><button class="btn" data-act="q-copy">Copy email</button><button class="btn" data-act="q-pdf">Quote PDF</button><button class="btn pri" data-act="q-save">Save</button></div></div>`;
 }
 function showNewCus(){$('#newcus').innerHTML=`<div class="box" style="margin-top:12px"><div class="grid g4"><label>Name<input id="nc-name"></label><label>Phone<input id="nc-phone" inputmode="tel"></label><label>Email<input id="nc-email" inputmode="email"></label><label>Address<input id="nc-address"></label></div><div class="acts" style="margin-top:10px"><button class="btn pri" data-act="q-cussave">Add customer</button></div></div>`;$('#nc-name').focus()}
 async function saveNewCus(){const c={id:uid('c'),name:val('nc-name'),company:'',phone:val('nc-phone'),email:val('nc-email'),address:val('nc-address'),notes:''};if(!c.name){toast('Add a name');return}await put('cus',c,true);if(M.kind==='visit'){M.v.cusId=c.id;if(!M.v.address)M.v.address=c.address;M.dirty=true;showModal(visitHtml());touch()}else{M.q.cusId=c.id;M.dirty=true;showModal(quoteHtml())}}
@@ -473,8 +485,8 @@ async function delQuote(){if(!(await ask('Delete quote '+M.q.no+'?','Delete')))r
 function snapLines(t){return t.L.map(l=>({room:l.room,label:l.label,pdfLabel:l.pdfLabel,code:l.it?l.it.code||'':'',style:l.it?l.it.style||'':'',size:l.it?l.it.size||'':'',collection:l.it?l.it.collection||'':'',colour:l.it?l.it.colour||'':'',type:l.type,w:l.w,h:l.h,qty:l.qty,mount:l.mount,side:l.side,spec:l.spec,opts:optNames(l),sel:Object.fromEntries(GROUPS.map(g=>[g,(l.opts||[]).map(id=>S.opt.find(o=>o.id===id)).filter(o=>o&&o.group===g).map(o=>o.name).join(', ')])),area:Math.round(l.area*1e4)/1e4,rate:l.rate,usd:l.usd==null?null:r2(l.usd)}))}
 async function acceptQuote(){
   if(!(await saveQuote(true)))return;const q=M.q;
-  if(!(await ask(`Customer accepted ${q.no}? This starts an order you can track.`,'Start order')))return;
-  const t=totals(q),{L,...tt}=t,d=today();
+  const t=totals(q),{L,...tt}=t,d=today();const noSize=t.L.some(l=>!l.w||!l.h),noPrice=t.missing&&q.mode!=='fixed';
+  if(!(await ask(`Customer accepted ${q.no} for ${money(t.total)}? This starts an order you can track.${noPrice||noSize||!t.total?' Careful: '+[noSize?'some windows have no size':'',noPrice?'some windows have no price':'',!t.total?'the total is $0':''].filter(Boolean).join(', ')+'.':''}`,'Start order')))return;
   const o={id:uid('o'),no:q.no,quoteId:q.id,cusId:q.cusId,created:d,quoteDate:q.date,status:'Confirmed',history:[{s:'Confirmed',d,n:'Customer accepted quote '+q.no}],lines:snapLines(t),t:tt,payments:[],invoiceNo:'',invoiceDate:'',sup:{name:S.st.supplier||'',ref:'',costCad:'',freightCad:tt.freightUsd?String(r2(tt.freightUsd*tt.fx)):'',method:'Sea',tracking:'',eta:''},notes:q.notes||'',internal:q.internal||''};
   await put('ord',o,true);q.status='Accepted';q.orderId=o.id;await put('quo',q);M.dirty=false;openOrder(o.id);toast('Order started');
 }
@@ -564,7 +576,7 @@ async function visitQuote(){
   const wins=v.windows.filter(w=>{const u=winUse(w,v.unit);return u.w||u.h||w.room});if(!wins.length){toast('Add at least one window');return}
   if(!(await saveVisit(true)))return;const st=S.st;
   const q={id:uid('q'),no:'',cusId:v.cusId,date:today(),valid:addDays(today(),+st.validDays||30),status:'Draft',lines:wins.map(w=>{const u=winUse(w,v.unit);return{lid:uid('l'),room:w.room,type:pType(w),coll:pColl(w),itemId:w.itemId||'',w:u.w||'',h:u.h||'',unit:v.unit,qty:1,mount:w.mount,side:w.side,opts:[...(w.opts||[])],spec:'',rate:'',custom:w.custom||''}}),freightUsd:'',mode:st.defMode,profit:st.defProfit,markup:st.defMarkup,fixed:'',discount:st.defDiscount,install:'included',installAmt:'',notes:'',internal:`From site visit on ${fd(v.date)}${v.address?' at '+v.address:''}.`,visitId:v.id,isNew:true};
-  M={kind:'quote',q,dirty:true};showModal(quoteHtml());toast('Quote drafted from the measurements. Pick products, then save.');
+  M={kind:'quote',q,dirty:true};const ok=await saveQuote(true);showModal(quoteHtml());toast(ok?`Quote ${q.no} saved. It's under In quote on Orders.`:'Quote drafted. Tap Save to keep it.');
 }
 
 /* ---------- orders ---------- */
@@ -690,7 +702,7 @@ document.addEventListener('input',e=>{
   if(id==='imp'){impPreview();return}
   if(M.kind==='visit'){visInput(el);return}
   if(M.kind!=='quote')return;const q=M.q;
-  if(el.dataset.q){const k=el.dataset.q;q[k]=el.value;M.dirty=true;if(k==='freightCad')q.freightUsd='';
+  if(el.dataset.q){const k=el.dataset.q;if(k==='status'&&el.value==='Accepted'&&!q.orderId){el.value=q.status||'Draft';acceptQuote();return}q[k]=el.value;M.dirty=true;if(k==='freightCad')q.freightUsd='';
     if(k==='mode')$('#modeVal').outerHTML=modeVal(q);
     if(k==='install'){const ia=$('[data-q=installAmt]');ia.disabled=el.value!=='extra'}
     if(k==='cusId'||k==='date'){if(k==='date'&&q.isNew)q.valid=addDays(el.value||today(),+S.st.validDays||30),$('[data-q=valid]').value=q.valid}
