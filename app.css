@@ -160,3 +160,4 @@ body.out .top,body.out main,body.out #bnav{display:none}
 .issues.ok{border-color:#22a55a;background:color-mix(in srgb,#22a55a 12%,transparent)}
 label.miss,p.miss{color:var(--warn)}
 .miss input,.miss select,.miss textarea,input.miss,select.miss,.reads.miss input{border-color:var(--warn)!important;box-shadow:0 0 0 1px var(--warn)}
+.upd2{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.upd2 .pick{display:flex;gap:8px;flex:1 1 280px;min-width:0}.upd2 .pick select{flex:1;min-width:0}
