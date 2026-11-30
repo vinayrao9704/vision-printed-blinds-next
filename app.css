@@ -153,3 +153,10 @@ body.out .top,body.out main,body.out #bnav{display:none}
 .link{color:var(--gd);font-weight:500}
 .accept{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--mist);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:18px}
 .accept.done{border-color:color-mix(in srgb,var(--g) 40%,var(--line))}
+/* required fields */
+.rq{color:var(--warn);margin-left:3px;font-weight:700}
+.issues{border:1px solid var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent);border-radius:12px;padding:12px 14px;margin-bottom:16px}
+.issues ul{margin:6px 0 0;padding-left:20px}.issues li{margin:2px 0}
+.issues.ok{border-color:#22a55a;background:color-mix(in srgb,#22a55a 12%,transparent)}
+label.miss,p.miss{color:var(--warn)}
+.miss input,.miss select,.miss textarea,input.miss,select.miss,.reads.miss input{border-color:var(--warn)!important;box-shadow:0 0 0 1px var(--warn)}
