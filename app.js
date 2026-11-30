@@ -89,22 +89,24 @@ let tm;const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('on')
 const strip=o=>{const c=clone(o);delete c.id;delete c.isNew;return c};
 function upsert(k,o){const a=S[k],i=a.findIndex(x=>x.id===o.id);if(i<0)a.push(clone(o));else a[i]=clone(o)}
 const SB_URL='https://ztmnreynxiglsnzfrsbc.supabase.co',SB_KEY='sb_publishable_TcgvfT37R1Ut607g5UeIWg_00_Z9tzm';
-const TB={cat:'ops_catalog',opt:'ops_options',cus:'ops_customers',quo:'ops_quotes',ord:'ops_orders',vis:'ops_visits'},KB=Object.fromEntries(Object.entries(TB).map(([k,v])=>[v,k]));
+const ENV=document.documentElement.dataset.env==='dev'?'dev':'live',DB=n=>(ENV==='dev'?'dev_':'')+n;
+if(ENV==='dev'){document.body.classList.add('env-dev');if(!/^DEV/.test(document.title))document.title='DEV · '+document.title}
+const TB={cat:DB('ops_catalog'),opt:DB('ops_options'),cus:DB('ops_customers'),quo:DB('ops_quotes'),ord:DB('ops_orders'),vis:DB('ops_visits')},KB=Object.fromEntries(Object.entries(TB).map(([k,v])=>[v,k]));
 let sb=null,ME=null,live=null;S.cnt={quote:DEF.nextQuote,invoice:DEF.nextInvoice};
 const isAdmin=()=>ME&&ME.role==='admin';
 const dbErr=e=>toast(e&&(e.code==='42501'||/row-level security|permission/i.test(e.message||''))?'Your account is not allowed to change this.':'Could not save: '+((e&&e.message)||'check your connection'));
 async function resync(){try{await loadAll();render()}catch(e){}}
 async function put(k,o,quiet){upsert(k,o);if(!quiet)render();const{error}=await sb.from(TB[k]).upsert({id:o.id,data:strip(o)});if(error){dbErr(error);await resync();return false}return true}
 async function del(k,id){S[k]=S[k].filter(x=>x.id!==id);render();const{error}=await sb.from(TB[k]).delete().eq('id',id);if(error){dbErr(error);await resync();return false}return true}
-async function putSettings(p){S.st={...S.st,...p};render();const{error}=await sb.from('ops_settings').upsert({id:'main',data:clone(S.st)});if(error){dbErr(error);resync()}}
-async function nextNo(kind){const{data,error}=await sb.rpc('ops_next_number',{p_kind:kind});if(error){dbErr(error);return null}return +data}
+async function putSettings(p){S.st={...S.st,...p};render();const{error}=await sb.from(DB('ops_settings')).upsert({id:'main',data:clone(S.st)});if(error){dbErr(error);resync()}}
+async function nextNo(kind){const{data,error}=await sb.rpc(DB('ops_next_number'),{p_kind:kind});if(error){dbErr(error);return null}return +data}
 async function fetchAll(t){let all=[],from=0;for(;;){const{data,error}=await sb.from(t).select('id,data').range(from,from+999);if(error)throw error;all=all.concat(data);if(data.length<1000)break;from+=1000}return all}
 async function loadAll(){
   if(!isAdmin()){
-    const[st,cat,opt,ord,cus,vis]=await Promise.all([sb.rpc('ops_settings_safe'),sb.rpc('ops_catalog_safe'),sb.rpc('ops_options_safe'),sb.rpc('ops_orders_safe'),fetchAll('ops_customers'),fetchAll('ops_visits')]);
+    const[st,cat,opt,ord,cus,vis]=await Promise.all([sb.rpc(DB('ops_settings_safe')),sb.rpc(DB('ops_catalog_safe')),sb.rpc(DB('ops_options_safe')),sb.rpc(DB('ops_orders_safe')),fetchAll(DB('ops_customers')),fetchAll(DB('ops_visits'))]);
     for(const x of[st,cat,opt,ord])if(x.error)throw x.error;
     const m=a=>(a||[]).map(x=>({...x.data,id:x.id}));S.st={...DEF,...(st.data||{})};S.cat=m(cat.data);S.opt=m(opt.data);S.ord=m(ord.data);S.cus=m(cus);S.vis=m(vis);S.quo=[];return}
-  const[st,cn,...rest]=await Promise.all([sb.from('ops_settings').select('id,data'),sb.from('ops_counters').select('kind,value'),...Object.values(TB).map(fetchAll)]);
+  const[st,cn,...rest]=await Promise.all([sb.from(DB('ops_settings')).select('id,data'),sb.from(DB('ops_counters')).select('kind,value'),...Object.values(TB).map(fetchAll)]);
   if(st.error)throw st.error;S.st={...DEF,...((st.data.find(x=>x.id==='main')||{}).data||{})};
   (cn.data||[]).forEach(c=>S.cnt[c.kind]=+c.value);
   Object.keys(TB).forEach((k,i)=>{S[k]=rest[i].map(r=>({...r.data,id:r.id}))});
@@ -113,8 +115,8 @@ function subscribe(){
   if(live)sb.removeChannel(live);
   live=sb.channel('ops').on('postgres_changes',{event:'*',schema:'public'},p=>{
     const t=p.table,n=p.new||{},o=p.old||{};
-    if(t==='ops_settings'){if(n.data)S.st={...DEF,...n.data}}
-    else if(t==='ops_counters'){if(n.kind)S.cnt[n.kind]=+n.value}
+    if(t===DB('ops_settings')){if(n.data)S.st={...DEF,...n.data}}
+    else if(t===DB('ops_counters')){if(n.kind)S.cnt[n.kind]=+n.value}
     else if(KB[t]){const k=KB[t];if(p.eventType==='DELETE')S[k]=S[k].filter(x=>x.id!==o.id);else if(n.id)upsert(k,{...n.data,id:n.id})}
     render();
   }).subscribe();
@@ -512,7 +514,7 @@ async function acceptQuote(){
 }
 function quoteEmail(q){
   const t=totals(q),c=CUS(q.cusId)||{},st=S.st,n=t.L.reduce((s,l)=>s+l.qty,0);
-  return[`Hi ${(c.name||'').split(' ')[0]||'there'},`,'',`Thank you for considering ${st.company}. Here is your quote ${q.no||''} for ${plural(n,'blind')}:`,'',...t.L.map(l=>`- ${l.room||'Window'}: ${l.label}${l.w&&l.h?', '+inch(l.w)+' x '+inch(l.h):''}${l.qty>1?' (x'+l.qty+')':''}`),'',`Regular price: ${money(t.regular)}`,...(t.dp?[`Discount (${t.dp}%): -${money(t.discAmt)}`]:[]),`Installation: ${t.install==='extra'?money(t.installAmt):t.install==='included'?'Included':'Quoted separately'}`,`Subtotal: ${money(t.subtotal)}`,`GST (${t.gstPct}%): ${money(t.gst)}`,`Total: ${money(t.total)}`,'',`This quote is valid until ${fd(q.valid)}. The full quote is attached as a PDF. Just reply to this email to go ahead, or if you have any questions.`,'',st.signer,st.company,[st.phone,st.email].filter(Boolean).join(' | ')].join('\n');
+  return[...(ENV==='dev'?['[TEST COPY FROM THE DEV APP - DO NOT SEND]','']:[]),`Hi ${(c.name||'').split(' ')[0]||'there'},`,'',`Thank you for considering ${st.company}. Here is your quote ${q.no||''} for ${plural(n,'blind')}:`,'',...t.L.map(l=>`- ${l.room||'Window'}: ${l.label}${l.w&&l.h?', '+inch(l.w)+' x '+inch(l.h):''}${l.qty>1?' (x'+l.qty+')':''}`),'',`Regular price: ${money(t.regular)}`,...(t.dp?[`Discount (${t.dp}%): -${money(t.discAmt)}`]:[]),`Installation: ${t.install==='extra'?money(t.installAmt):t.install==='included'?'Included':'Quoted separately'}`,`Subtotal: ${money(t.subtotal)}`,`GST (${t.gstPct}%): ${money(t.gst)}`,`Total: ${money(t.total)}`,'',`This quote is valid until ${fd(q.valid)}. The full quote is attached as a PDF. Just reply to this email to go ahead, or if you have any questions.`,'',st.signer,st.company,[st.phone,st.email].filter(Boolean).join(' | ')].join('\n');
 }
 
 
@@ -706,6 +708,7 @@ function buildPdf(kind,D){
   if(notes.length){y+=10;const wr=notes.flatMap(n=>d.splitTextToSize(n,R-M0));if(y+wr.length*12+30>H-60){d.addPage();y=56}font(8.5,1);mut();d.text('NOTES',M0,y);y+=13;font(9.5);ink();d.text(wr,M0,y);y+=wr.length*12}
   y=Math.min(Math.max(y+30,0),H-70);font(9.5,1);ink();d.text(st.signer||'',M0,y);font(9);mut();d.text(st.company||'',M0,y+12);
   const pages=d.getNumberOfPages();for(let p=1;p<=pages;p++){d.setPage(p);font(8);mut();d.text([st.company,st.phone,st.email,st.web].filter(Boolean).join('  |  '),W/2,H-28,{align:'center'});if(pages>1)d.text(`Page ${p} of ${pages}`,R,H-28,{align:'right'})}
+  if(ENV==='dev'){for(let p=1;p<=d.getNumberOfPages();p++){d.setPage(p);d.setTextColor(220,38,38);d.setFont('helvetica','bold');d.setFontSize(44);d.text('TEST COPY - NOT VALID',W/2,H/2,{align:'center',angle:30});d.setFontSize(10);d.text('DEV environment - test data only',W/2,22,{align:'center'})}}
   return d.output('blob');
 }
 function rowsOf(lines){return lines.map(l=>({room:l.room,product:[l.pdfLabel||l.label,optNames(l).join(', '),l.spec].filter(Boolean).join('. '),size:l.w&&l.h?`${inch(l.w)} x ${inch(l.h)}`:'',qty:l.qty}))}
@@ -724,7 +727,7 @@ async function orderPdf(kind){
 
 /* ---------- setup ---------- */
 async function saveSetup(){const p={};document.querySelectorAll('[data-st]').forEach(e=>{const k=e.dataset.st,n=['fx','gst','validDays','insideDeduct','minArea','defDiscount','defProfit','defMarkup','expRate','seaRate','expOver','seaOver','expFx','seaFx','overLen','volDiv'].includes(k);p[k]=n?(num(e.value)??DEF[k]):e.value.trim()});const cv={quote:parseInt(val('cn-quote')),invoice:parseInt(val('cn-invoice'))};await putSettings(p);
-  for(const k of['quote','invoice']){const v=cv[k];if(v&&v!==S.cnt[k]){const{error}=await sb.from('ops_counters').update({value:v}).eq('kind',k);if(error){dbErr(error);return}S.cnt[k]=v}}toast('Setup saved')}
+  for(const k of['quote','invoice']){const v=cv[k];if(v&&v!==S.cnt[k]){const{error}=await sb.from(DB('ops_counters')).update({value:v}).eq('kind',k);if(error){dbErr(error);return}S.cnt[k]=v}}toast('Setup saved')}
 async function savePw(){const p=val('pw1');if(p.length<8){toast('Use at least 8 characters');return}const{error}=await sb.auth.updateUser({password:p});toast(error?error.message:'Password changed');if(!error)$('#pw1').value=''}
 function backup(){saveFile(`Vision Printed Blinds backup ${today()}.json`,JSON.stringify({settings:S.st,counters:S.cnt,visits:S.vis,catalog:S.cat,options:S.opt,customers:S.cus,quotes:S.quo,orders:S.ord},null,1))}
 

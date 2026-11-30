@@ -161,3 +161,8 @@ body.out .top,body.out main,body.out #bnav{display:none}
 label.miss,p.miss{color:var(--warn)}
 .miss input,.miss select,.miss textarea,input.miss,select.miss,.reads.miss input{border-color:var(--warn)!important;box-shadow:0 0 0 1px var(--warn)}
 .upd2{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.upd2 .pick{display:flex;gap:8px;flex:1 1 280px;min-width:0}.upd2 .pick select{flex:1;min-width:0}
+/* dev environment marker */
+.env-dev .top{border-top:5px solid #f59e0b}
+.devtag{color:#f59e0b!important;font-weight:700!important;letter-spacing:.03em}
+.env-dev .lg::before{content:'DEV \00B7  TEST COPY \00B7  not the live app';display:block;background:#f59e0b;color:#111;font-weight:700;font-size:12px;letter-spacing:.04em;text-align:center;border-radius:6px;padding:6px 8px;margin-bottom:14px}
+.env-dev .brand::after{content:'DEV';display:inline-flex;align-items:center;background:#f59e0b;color:#111;font:800 13px/1 Inter,system-ui,sans-serif;letter-spacing:.08em;padding:7px 10px;border-radius:6px;margin-left:10px;align-self:center}
