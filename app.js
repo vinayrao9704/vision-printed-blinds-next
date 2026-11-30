@@ -74,7 +74,8 @@ function linePrices(lines,regular){
   if(!lines.length||lines.some(l=>l.usd==null))return null;const tot=lines.reduce((s,l)=>s+l.usd,0);if(!tot)return null;
   let acc=0;return lines.map((l,i)=>{if(i===lines.length-1)return r2(regular-acc);const p=r2(regular*l.usd/tot);acc=r2(acc+p);return p});
 }
-const qStatus=q=>(q.status==='Draft'||q.status==='Sent')&&q.valid&&q.valid<today()?'Expired':q.status;
+const hasOrder=q=>!!(q.orderId&&S.ord.some(o=>o.id===q.orderId));
+const qStatus=q=>hasOrder(q)?'Accepted':((q.status==='Draft'||q.status==='Sent')&&q.valid&&q.valid<today()?'Expired':q.status);
 const paidOf=o=>r2((o.payments||[]).reduce((s,p)=>s+(+p.amount||0),0));
 const bal=o=>!o.t||o.status==='Cancelled'?0:r2(o.t.total-paidOf(o));
 function supCad(o){const s=o.sup||{},x=(o.t&&o.t.fx)||fx(),g=(c,u)=>num(s[c])!=null?num(s[c]):num(s[u])!=null?r2(num(s[u])*x):null;return{c:g('costCad','costUsd'),f:g('freightCad','freightUsd')}}
@@ -458,10 +459,10 @@ function frHtml(){
 }
 function quoteHtml(){
   const q=M.q,o=q.orderId&&S.ord.find(x=>x.id===q.orderId);
-  return head('Quote',q.no||'New quote',q.isNew?'':'Status: '+qStatus(q))+`<div class="mb"><div id="issues" class="issues" role="status" hidden></div>${o?`<div class="accept done"><span><b>Accepted.</b> Order ${esc(o.no)} is at <b>${esc(o.status)}</b>.</span><button class="btn" data-act="o-open" data-id="${esc(o.id)}">Open order</button></div>`:`<div class="accept"><span><b>Customer said yes?</b> Start the order to track it from the supplier to installation.</span><button class="btn pri" data-act="q-accept">Customer accepted → start order</button></div>`}
+  return head('Quote',q.no||'New quote',q.isNew?'':'Status: '+qStatus(q))+`<div class="mb"><div id="issues" class="issues" role="status" hidden></div>${o?`<div class="accept done"><span><b>Accepted.</b> Order ${esc(o.no)} is at <b>${esc(o.status)}</b>. Changes to this quote don't change the order.</span><button class="btn" data-act="o-open" data-id="${esc(o.id)}">Open order</button></div>`:`<div class="accept"><span><b>Customer said yes?</b> Start the order to track it from the supplier to installation.</span><button class="btn pri" data-act="q-accept">Customer accepted → start order</button></div>`}
   <div class="grid g4"><label class="span2"><span>Customer<span class="rq" aria-hidden="true">*</span></span><span class="row"><select data-q="cusId"><option value="">Choose a customer…</option>${S.cus.slice().sort(byName).map(c=>`<option value="${esc(c.id)}" ${c.id===q.cusId?'selected':''}>${esc(c.name)}${c.company?' ('+esc(c.company)+')':''}</option>`).join('')}</select><button class="btn" data-act="q-newcus">New</button></span></label>
   <label>Quote date<input type="date" data-q="date" value="${esc(q.date)}"></label><label>Valid until<input type="date" data-q="valid" value="${esc(q.valid)}"></label>
-  <label>Status<select data-q="status">${QST.map(s=>`<option ${s===q.status?'selected':''}>${s}</option>`).join('')}</select></label><label>Quote number<input data-q="no" value="${esc(q.no)}" placeholder="Given when you save"></label></div>
+  <label>Status${o?`<select disabled aria-describedby="stLock"><option>Accepted</option></select><small id="stLock" class="muted">Locked: this quote has an order</small>`:`<select data-q="status">${QST.map(s=>`<option ${s===q.status?'selected':''}>${s}</option>`).join('')}</select>`}</label><label>Quote number<input data-q="no" value="${esc(q.no)}" placeholder="Given when you save"></label></div>
   <div id="newcus"></div>
   <h3>Windows</h3><div id="lines">${linesHtml()}</div><button class="btn" data-act="l-add">+ Add window</button>
   <h3>Pricing</h3><div class="grid g4"><label>Freight (CAD)<input data-q="freightCad" inputmode="decimal" value="${esc(num(q.freightCad)!=null?q.freightCad:num(q.freightUsd)!=null?r2(q.freightUsd*fx()):'')}" placeholder="Sea or express"></label><label>Price by${modeSel(q.mode,'data-q="mode"')}</label>${modeVal(q)}<label>Discount shown (%)<input data-q="discount" inputmode="decimal" value="${esc(q.discount)}"></label>
@@ -476,7 +477,7 @@ async function saveNewCus(){const c={id:uid('c'),name:val('nc-name'),company:'',
 async function saveQuote(quiet){
   const q=M.q;if(!q.cusId){toast('Choose a customer first');return false}
   if(!q.no){let n=await nextNo('quote');if(n==null)return false;const pre='VPB-'+initials(CUS(q.cusId))+'-';while(S.quo.some(x=>x.no&&x.no.endsWith('-'+n)))n=await nextNo('quote');q.no=pre+n}
-  q.isNew=false;q.updated=today();const ok=await put('quo',q);if(!ok)return false;M.dirty=false;
+  q.isNew=false;q.updated=today();if(hasOrder(q))q.status='Accepted';const ok=await put('quo',q);if(!ok)return false;M.dirty=false;
   if(q.visitId){const v=S.vis.find(x=>x.id===q.visitId);if(v&&v.quoteId!==q.id)await put('vis',{...clone(v),quoteId:q.id,status:'Quoted'},true)}
   const h=$('#sheet .mh h2');if(h)h.textContent=q.no;const ni=$('[data-q=no]');if(ni)ni.value=q.no;
   if(!quiet)toast('Quote '+q.no+' saved');return true;
@@ -638,7 +639,7 @@ async function delPay(j){if(!(await ask('Remove this payment?','Remove')))return
 async function saveSup(){const o=curO();o.sup={...(o.sup||{})};for(const k of['name','ref','costCad','freightCad','method','tracking','eta'])o.sup[k]=val('su-'+k);delete o.sup.costUsd;delete o.sup.freightUsd;await put('ord',o,true);openOrder(o.id);render();toast('Supplier details saved')}
 async function makeInvoice(){let n=await nextNo('invoice');if(n==null)return;while(S.ord.some(x=>String(x.invoiceNo)===String(n)))n=await nextNo('invoice');const o=curO();o.invoiceNo=String(n);o.invoiceDate=today();await put('ord',o,true);openOrder(o.id);toast('Invoice #'+n+' created')}
 async function cancelOrder(){if(!(await ask('Cancel order '+curO().no+'? You can still see it under Cancelled.','Cancel order')))return;await setStatus('Cancelled')}
-async function delOrder(){if(!(await ask('Delete this order for good?','Delete')))return;const id=M.id;hideModal();del('ord',id)}
+async function delOrder(){if(!(await ask('Delete this order for good? Its quote goes back to Declined.','Delete')))return;const id=M.id,q=S.quo.find(x=>x.orderId===id);hideModal();await del('ord',id);if(q)await put('quo',{...clone(q),orderId:'',status:'Declined'},true)}
 function supplierCsv(){const o=curO(),c=CUS(o.cusId)||{};saveFile(`${o.no} supplier order.csv`,toCsv([['Ref','Customer','#','Window','Type','Collection','Code','Colour','Width (mm)','Height (mm)','Qty','Mount','Control','Headrail','Bottom rail','Chain / motor','Other options','Specs'],...o.lines.map((l,i)=>{const s=l.sel||{},used=Object.values(s).join(', ');return[o.no,c.name||'',i+1,l.room,l.type,l.collection,l.code,l.colour,l.w||'',l.h||'',l.qty,l.mount,l.side,s.Headrail||'',s['Bottom rail']||'',s.Chain||'',(l.opts||[]).filter(n=>!used.split(', ').includes(n)).join('; '),l.spec]})]))}
 
 /* ---------- PDF ---------- */
