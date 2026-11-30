@@ -74,7 +74,8 @@ function linePrices(lines,regular){
   if(!lines.length||lines.some(l=>l.usd==null))return null;const tot=lines.reduce((s,l)=>s+l.usd,0);if(!tot)return null;
   let acc=0;return lines.map((l,i)=>{if(i===lines.length-1)return r2(regular-acc);const p=r2(regular*l.usd/tot);acc=r2(acc+p);return p});
 }
-const hasOrder=q=>!!(q.orderId&&S.ord.some(o=>o.id===q.orderId));
+const linkedOrder=q=>q&&(S.ord.find(o=>q.orderId&&o.id===q.orderId)||S.ord.find(o=>q.id&&o.quoteId===q.id));
+const hasOrder=q=>!!linkedOrder(q);
 const qStatus=q=>hasOrder(q)?'Accepted':q.status==='Accepted'?'Sent':((q.status==='Draft'||q.status==='Sent')&&q.valid&&q.valid<today()?'Expired':q.status);
 const paidOf=o=>r2((o.payments||[]).reduce((s,p)=>s+(+p.amount||0),0));
 const bal=o=>!o.t||o.status==='Cancelled'?0:r2(o.t.total-paidOf(o));
@@ -92,9 +93,10 @@ const TB={cat:'ops_catalog',opt:'ops_options',cus:'ops_customers',quo:'ops_quote
 let sb=null,ME=null,live=null;S.cnt={quote:DEF.nextQuote,invoice:DEF.nextInvoice};
 const isAdmin=()=>ME&&ME.role==='admin';
 const dbErr=e=>toast(e&&(e.code==='42501'||/row-level security|permission/i.test(e.message||''))?'Your account is not allowed to change this.':'Could not save: '+((e&&e.message)||'check your connection'));
-async function put(k,o,quiet){upsert(k,o);if(!quiet)render();const{error}=await sb.from(TB[k]).upsert({id:o.id,data:strip(o)});if(error){dbErr(error);return false}return true}
-async function del(k,id){S[k]=S[k].filter(x=>x.id!==id);render();const{error}=await sb.from(TB[k]).delete().eq('id',id);if(error)dbErr(error)}
-async function putSettings(p){S.st={...S.st,...p};render();const{error}=await sb.from('ops_settings').upsert({id:'main',data:clone(S.st)});if(error)dbErr(error)}
+async function resync(){try{await loadAll();render()}catch(e){}}
+async function put(k,o,quiet){upsert(k,o);if(!quiet)render();const{error}=await sb.from(TB[k]).upsert({id:o.id,data:strip(o)});if(error){dbErr(error);await resync();return false}return true}
+async function del(k,id){S[k]=S[k].filter(x=>x.id!==id);render();const{error}=await sb.from(TB[k]).delete().eq('id',id);if(error){dbErr(error);await resync();return false}return true}
+async function putSettings(p){S.st={...S.st,...p};render();const{error}=await sb.from('ops_settings').upsert({id:'main',data:clone(S.st)});if(error){dbErr(error);resync()}}
 async function nextNo(kind){const{data,error}=await sb.rpc('ops_next_number',{p_kind:kind});if(error){dbErr(error);return null}return +data}
 async function fetchAll(t){let all=[],from=0;for(;;){const{data,error}=await sb.from(t).select('id,data').range(from,from+999);if(error)throw error;all=all.concat(data);if(data.length<1000)break;from+=1000}return all}
 async function loadAll(){
@@ -125,6 +127,7 @@ async function start(session){
   try{await loadAll()}catch(e){note('Could not load your data: '+(e.message||e)+'. Refresh to try again.')}
   subscribe();route();
 }
+setInterval(()=>{if(ME&&!isAdmin()&&!document.hidden)loadAll().then(()=>{if(M.kind!=='order')render()}).catch(()=>{})},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ME&&!isAdmin())loadAll().then(()=>{if(M.kind!=='order')render()}).catch(()=>{})});
 function showLogin(msg,mode){
   document.body.classList.add('out');hideModal();const l=$('#login');l.hidden=false;
@@ -160,19 +163,21 @@ function render(){
 function route(){const h=location.hash.slice(1);view=VIEWS.some(v=>v[0]===h)&&(isAdmin()||h!=='quotes')?h:'home';render();scrollTo(0,0)}
 
 function vHomeOp(){
-  const act=S.ord.filter(o=>!['Closed','Cancelled'].includes(o.status)),openV=S.vis.filter(v=>v.status!=='Quoted');
-  const cols=OST.slice(0,7).map(s=>{const os=act.filter(o=>o.status===s);return`<div class="col"><h3><span>${esc(s)}</span><span class="muted">${os.length}</span></h3>${os.map(o=>`<button class="ocard" data-act="o-open" data-id="${esc(o.id)}"><b>${esc(cname(o.cusId))}</b><small>${esc(o.no)} · ${plural(o.lines.reduce((t,l)=>t+(+l.qty||1),0),'blind')}</small></button>`).join('')||'<p class="muted" style="font-size:14px">Nothing here</p>'}</div>`}).join('');
-  return`<section class="band hero"><div class="wrap"><h1>${openV.length?plural(openV.length,'site visit')+' in progress':'Ready to measure'}</h1><p class="sub">${fd(today())} · ${esc(ME?ME.email:'')}</p>
-  <div class="figs"><div><b>${openV.length}</b><span>Open site visits</span></div><div><b>${act.length}</b><span>Orders in progress</span></div><div><b>${S.cus.length}</b><span>Customers</span></div><div><b>${S.cat.length}</b><span>Catalog items</span></div></div></div></section>
-  <section class="band"><div class="wrap"><div class="vh"><div><h2>Order status</h2><p class="sub">Tap an order to see where it is and what's on it.</p></div><div class="acts"><button class="btn" data-act="c-new">New customer</button><button class="btn pri" data-act="v-new">New site visit</button></div></div>
-  <div class="pipe" style="margin-top:16px">${cols}</div>
-  <h3>Open site visits</h3>${openV.length?`<ul class="att">${openV.map(v=>`<li><button data-act="v-open" data-id="${esc(v.id)}"><span>${esc(cname(v.cusId))} · ${fd(v.date)}</span><span class="muted nw">${plural(v.windows.length,'window')} →</span></button></li>`).join('')}</ul>`:'<p class="muted">None right now.</p>'}</div></section>`;
+  const t=today(),act=S.ord.filter(o=>!['Closed','Cancelled'].includes(o.status)),meas=measured();
+  const blinds=o=>(o.lines||[]).reduce((n,l)=>n+(+l.qty||1),0),grp=(name,n,rows,p)=>`<div class="ogrp"><h3><span class="dot" style="--p:${p}${p<0?';background:var(--mut)':''}"></span>${esc(name)}<span class="muted">${n}</span></h3>${rows}</div>`;
+  const pre=meas.length?grp('Measured',meas.length,meas.map(v=>`<button class="orow" data-act="v-open" data-id="${esc(v.id)}"><span class="l"><b>${esc(cname(v.cusId)||'No customer yet')}</b><small>Visited ${fd(v.date)} · ${plural((v.windows||[]).length,'window')} · waiting for a quote</small></span></button>`).join(''),-1):'';
+  const groups=OST.slice(0,7).map((st,i)=>{const os=act.filter(o=>o.status===st);return os.length?grp(st,os.length,os.map(o=>{const eta=(o.sup||{}).eta;return`<button class="orow" data-act="o-open" data-id="${esc(o.id)}"><span class="l"><b>${esc(cname(o.cusId))}</b><small>${esc(o.no)} · ${plural(blinds(o),'blind')}${eta?' · ETA '+fd(eta):''}</small><span class="mini" aria-hidden="true">${OST.slice(0,7).map((x,j)=>`<i class="${j<=i?'on':''}"></i>`).join('')}</span></span></button>`}).join(''),i/6):''}).join('');
+  const fig=(v,l)=>`<div><b>${v}</b><span>${l}</span></div>`;
+  return`<section class="band hero"><div class="wrap"><p class="sub">${fd(t)} · ${esc(ME?ME.email:'')}</p><h1>${meas.length?plural(meas.length,'site visit')+' waiting for a quote':act.length?plural(act.length,'order')+' in progress':'Ready to measure'}</h1>
+  <div class="figs">${fig(meas.length,'Measured, not quoted')}${fig(act.length,'Orders in progress')}${fig(S.cus.length,'Customers')}${fig(S.cat.length,'Catalog items')}</div></div></section>
+  <section class="band"><div class="wrap"><div class="vh"><div><h2>Current jobs</h2><p class="sub">${meas.length||act.length?'Every job from measurement to installation, grouped by where it is now. Tap one to open it.':'Nothing in progress. Start with a site visit.'}</p></div><div class="acts"><button class="btn" data-act="c-new">New customer</button><button class="btn pri" data-act="v-new">New site visit</button></div></div>
+  ${pre}${groups}</div></section>`;
 }
 function vHome(){
   if(!isAdmin())return vHomeOp();
   const t=today(),mon=t.slice(0,7),live=S.ord.filter(o=>o.status!=='Cancelled');
   const owed=live.filter(o=>bal(o)>0.004),owedSum=owed.reduce((s,o)=>s+bal(o),0);
-  const openQ=S.quo.filter(q=>['Draft','Sent'].includes(qStatus(q))),openVal=openQ.reduce((s,q)=>s+totals(q).total,0),soon=openQ.filter(q=>q.valid&&q.valid<=addDays(t,7)).length;
+  const openQ=inQuote(),openVal=openQ.reduce((s,q)=>s+totals(q).total,0),expd=openQ.filter(q=>qStatus(q)==='Expired').length,soon=openQ.filter(q=>qStatus(q)!=='Expired'&&q.valid&&q.valid<=addDays(t,7)).length;
   const act=live.filter(o=>o.status!=='Closed'),monO=live.filter(o=>(o.created||'').slice(0,7)===mon);
   const monSales=monO.reduce((s,o)=>s+o.t.total,0),monNet=monO.reduce((s,o)=>s+(o.t.sub||0),0),monPr=monO.map(profitOf),monP=monPr.reduce((s,p)=>s+p.v,0),noFr=monPr.filter(p=>p.noFr||!p.actual).length;
   const pays=[...live.flatMap(o=>o.payments||[]),...S.quo.flatMap(q=>(q.carry||{}).payments||[])].filter(p=>(p.date||'').slice(0,7)===mon),coll=pays.reduce((s,p)=>s+(+p.amount||0),0);
@@ -197,7 +202,7 @@ function vHome(){
   ${fig(money(coll),'Collected in '+mName,plural(pays.length,'payment'))}
   ${fig(money(monSales),'Sold in '+mName,plural(monO.length,'order')+' · incl. GST')}
   ${fig(money(monP),'Profit in '+mName,monNet?pct(monP/monNet*100)+' margin'+(noFr?' · '+plural(noFr,'order')+' without freight':''):'—')}
-  ${fig(money(openVal),'Open quotes',plural(openQ.length,'quote')+(soon?' · '+soon+' expiring this week':''))}
+  ${fig(money(openVal),'Open quotes',plural(openQ.length,'quote')+(expd?' · '+expd+' expired':'')+(soon?' · '+soon+' expiring this week':''))}
   ${fig(won+lost?pct(won/(won+lost)*100):'—','Quotes won',won+lost?`${won} of ${won+lost} decided`:'None decided yet')}
   ${fig(String(act.length),'Orders in progress',closed?plural(closed,'order')+' closed':'None closed yet')}
   ${fig(money(avg),'Average order',money(yr)+' sold in '+t.slice(0,4))}
@@ -238,8 +243,10 @@ function vQuotes(){
 function oCard(o){const i=OST.indexOf(o.status),b=bal(o);return`<button class="ocard" data-act="o-open" data-id="${esc(o.id)}"><span class="vh" style="align-items:center"><b>${esc(cname(o.cusId))}</b>${pill(o.status)}</span><small>${esc(o.no)} · ${plural(o.lines.reduce((s,l)=>s+(+l.qty||1),0),'blind')} · since ${fd(o.created)}</small><div class="prog">${OST.map((s,j)=>`<i class="${j<=i?'f':''}"></i>`).join('')}</div>${o.t?`<span class="vh"><span>${money(o.t.total)}</span><span class="${b>0?'warn':'muted'}">${b>0?'Owes '+money(b):'Paid'}</span></span>`:`<small>${(o.sup||{}).eta?'ETA '+fd(o.sup.eta):''}</small>`}</button>`}
 const paidQ=q=>r2(((q.carry||{}).payments||[]).reduce((s,p)=>s+(+p.amount||0),0));
 const blindsQ=q=>(q.lines||[]).reduce((s,l)=>s+(parseInt(l.qty)||1),0);
-const measured=()=>S.vis.filter(v=>v.status!=='Quoted'||(isAdmin()&&!S.quo.some(q=>q.id===v.quoteId||q.visitId===v.id))).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-const inQuote=()=>isAdmin()?S.quo.filter(q=>['Draft','Sent'].includes(qStatus(q))).sort((a,b)=>(b.date||'').localeCompare(a.date||'')):[];
+const visQuote=v=>S.quo.find(q=>q.id===v.quoteId)||S.quo.find(q=>q.visitId===v.id);
+const visStatus=v=>v.status==='Quoted'&&(!isAdmin()||visQuote(v))?'Quoted':'Measured';
+const measured=()=>S.vis.filter(v=>visStatus(v)==='Measured').sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+const inQuote=()=>isAdmin()?S.quo.filter(q=>['Draft','Sent','Expired'].includes(qStatus(q))).sort((a,b)=>(b.date||'').localeCompare(a.date||'')):[];
 function vCard(v){return`<button class="ocard" data-act="v-open" data-id="${esc(v.id)}"><span class="vh" style="align-items:center"><b>${esc(cname(v.cusId)||'No customer yet')}</b><span class="pill">Measured</span></span><small>Visited ${fd(v.date)} · ${plural((v.windows||[]).length,'window')}${v.address?' · '+esc(v.address):''}</small><span class="vh"><span class="muted">Not quoted yet</span>${isAdmin()?'<span class="link">Make quote →</span>':''}</span></button>`}
 function qCard(q){const t=totals(q);return`<button class="ocard" data-act="q-open" data-id="${esc(q.id)}"><span class="vh" style="align-items:center"><b>${esc(cname(q.cusId))}</b>${pill(qStatus(q))}</span><small>${esc(q.no)} · ${plural(blindsQ(q),'blind')} · valid until ${fd(q.valid)}${q.carry?' · back from order'+(paidQ(q)?', '+money(paidQ(q))+' paid':''):''}</small><span class="vh"><span>${money(t.total)}</span><span class="link">Open to accept →</span></span></button>`}
 function vOrders(){
@@ -303,7 +310,7 @@ async function saveCat(){
   const o={id:M.id||uid('i')};Object.assign(o,clone(M.id?ITEM(M.id)||{}:{}),{id:o.id});for(const k of['supplier','type','style','collection','code','colour','opacity','size','notes'])o[k]=val('ci-'+k);
   const pe=$('#ci-pcad'),pc=num(pe.value);if(pe.value.trim()!==pe.dataset.o)o.price=pc==null?'':toUsd(pc);for(const k of['minW','maxW','minH','maxH','maxArea'])o[k]=num(val('ci-'+k))||'';
   if(!o.code&&!o.collection){toast('Add a code or collection');return}
-  hideModal();await put('cat',o);toast('Item saved');
+  hideModal();if(await put('cat',o))toast('Item saved');
 }
 async function delCat(){const used=S.quo.some(q=>q.lines.some(l=>l.itemId===M.id));if(!(await ask(used?'This item is on some quotes. Those lines will lose their price. Delete anyway?':'Delete this item?','Delete')))return;const id=M.id;hideModal();del('cat',id)}
 function openOpt(id){
@@ -311,7 +318,7 @@ function openOpt(id){
   showModal(head('Option',id?o.name:'New option')+`<div class="mb"><div class="grid g4"><label>Name<input id="op-name" value="${esc(o.name)}" placeholder="Steel chain"></label><label>Price change (CAD, minus to reduce)<input id="op-adj" inputmode="decimal" value="${+o.adj?r2(o.adj*fx()):0}" data-o="${+o.adj?r2(o.adj*fx()):0}"></label><label>Charged<select id="op-unit">${[['sqm','per m²'],['pc','per blind'],['mH','per metre of height']].map(([k,l])=>`<option value="${k}" ${k===(o.unit||'sqm')?'selected':''}>${l}</option>`).join('')}</select></label><label>Choice list<select id="op-group">${[...GROUPS,'Other'].map(g=>`<option value="${g}" ${g===(o.group||'Other')?'selected':''}>${esc(GL[g]||'Add-on (tick box)')}</option>`).join('')}</select></label><label class="span2">Applies to (blind types, comma-separated, or All)<input id="op-applies" value="${esc(o.applies||'All')}" list="typesL"><datalist id="typesL">${['All',...new Set(S.cat.map(c=>c.type))].map(t=>`<option value="${esc(t)}">`).join('')}</datalist></label><label>Only for style (optional)<input id="op-style" value="${esc(o.style)}" placeholder="e.g. TDBU"></label><label class="full">Notes<input id="op-notes" value="${esc(o.notes)}"></label></div></div>
   <div class="mf"><span>${id?'<button class="btn danger ghost" data-act="opt-del">Delete</button>':''}</span><div class="acts"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="opt-save">Save option</button></div></div>`);
 }
-async function saveOpt(){const ae=$('#op-adj'),old=M.id&&S.opt.find(x=>x.id===M.id);const o={id:M.id||uid('op'),name:val('op-name'),adj:old&&ae.value.trim()===ae.dataset.o?(+old.adj||0):toUsd(num(ae.value)||0),applies:val('op-applies')||'All',group:val('op-group'),unit:val('op-unit')||'sqm',style:val('op-style'),notes:val('op-notes')};if(!o.name){toast('Name the option');return}hideModal();await put('opt',o);toast('Option saved')}
+async function saveOpt(){const ae=$('#op-adj'),old=M.id&&S.opt.find(x=>x.id===M.id);const o={id:M.id||uid('op'),name:val('op-name'),adj:old&&ae.value.trim()===ae.dataset.o?(+old.adj||0):toUsd(num(ae.value)||0),applies:val('op-applies')||'All',group:val('op-group'),unit:val('op-unit')||'sqm',style:val('op-style'),notes:val('op-notes')};if(!o.name){toast('Name the option');return}hideModal();if(await put('opt',o))toast('Option saved')}
 async function delOpt(){if(!(await ask('Delete this option?','Delete')))return;const id=M.id;hideModal();del('opt',id)}
 
 const csvCell=v=>{v=String(v??'');return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
@@ -342,16 +349,17 @@ function openCus(id){
   const f=(k,l,cl='')=>`<label class="${cl}">${l}<input id="cu-${k}" value="${esc(c[k])}"></label>`;
   showModal(head('Customer',id?c.name:'New customer')+`<div class="mb"><div class="grid g3">${f('name','Name on quotes')}${f('company','Company (optional)')}${f('phone','Phone')}${f('email','Email')}<label class="span2">Address<textarea id="cu-address" rows="2">${esc(c.address)}</textarea></label><label class="full">Notes<textarea id="cu-notes" rows="2">${esc(c.notes)}</textarea></label></div>
   ${id?`${isAdmin()?`<h3>Quotes</h3>`:''}${!isAdmin()?'':qs.length?`<ul class="att">${qs.map(q=>`<li><button data-act="q-open" data-id="${esc(q.id)}"><span>${esc(q.no)} · ${fd(q.date)} · ${money(totals(q).total)}</span>${pill(qStatus(q))}</button></li>`).join('')}</ul>`:'<p class="muted">None yet.</p>'}
-  <h3>Site visits</h3>${vs.length?`<ul class="att">${vs.map(v=>`<li><button data-act="v-open" data-id="${esc(v.id)}"><span>${fd(v.date)} · ${plural(v.windows.length,'window')}</span>${pill(v.status)}</button></li>`).join('')}</ul>`:'<p class="muted">None yet.</p>'}
+  <h3>Site visits</h3>${vs.length?`<ul class="att">${vs.map(v=>`<li><button data-act="v-open" data-id="${esc(v.id)}"><span>${fd(v.date)} · ${plural(v.windows.length,'window')}</span>${pill(visStatus(v))}</button></li>`).join('')}</ul>`:'<p class="muted">None yet.</p>'}
   <h3>Orders</h3>${os.length?`<ul class="att">${os.map(o=>`<li><button data-act="o-open" data-id="${esc(o.id)}"><span>${esc(o.no)}${o.t?' · '+money(o.t.total):''}${bal(o)>0?' · owes '+money(bal(o)):''}</span>${pill(o.status)}</button></li>`).join('')}</ul>`:'<p class="muted">None yet.</p>'}`:''}</div>
   <div class="mf"><span>${id&&isAdmin()?'<button class="btn danger ghost" data-act="c-del">Delete</button>':''}</span><div class="acts">${id?`<button class="btn" data-act="v-new" data-id="${esc(id)}">Site visit</button>${isAdmin()?`<button class="btn" data-act="q-new" data-id="${esc(id)}">New quote</button>`:''}`:''}<button class="btn pri" data-act="c-save">Save customer</button></div></div>`);
 }
-async function saveCus(){const o={...(M.id?CUS(M.id):{}),id:M.id||uid('c')};for(const k of['name','company','phone','email','address','notes'])o[k]=val('cu-'+k);if(!o.name){toast('Add a name');return}hideModal();await put('cus',o);toast('Customer saved')}
-async function delCus(){const id=M.id,c=CUS(id)||{},os=S.ord.filter(o=>o.cusId===id),qs=S.quo.filter(q=>q.cusId===id),vs=S.vis.filter(v=>v.cusId===id);
+async function saveCus(){const o={...(M.id?CUS(M.id):{}),id:M.id||uid('c')};for(const k of['name','company','phone','email','address','notes'])o[k]=val('cu-'+k);if(!o.name){toast('Add a name');return}hideModal();if(await put('cus',o))toast('Customer saved')}
+async function delCus(){const id=M.id,c=CUS(id)||{},os=S.ord.filter(o=>o.cusId===id),qs=S.quo.filter(q=>q.cusId===id),vs=S.vis.filter(v=>v.cusId===id),pq=qs.filter(q=>paidQ(q)>0);
+  if(pq.length){await ask(`${c.name||'This customer'} has payments recorded on ${pq.map(q=>q.no).join(', ')} (moved back from an order). Delete ${pq.length>1?'those quotes':'that quote'} first, then the customer.`,'OK');return}
   if(os.length){await ask(`${c.name||'This customer'} has ${plural(os.length,'order')} (${os.map(o=>o.no+', '+o.status).join('; ')}). Cancel and delete ${os.length>1?'those orders':'that order'} first, then delete the customer.`,'OK');return}
   const more=[vs.length?plural(vs.length,'site visit'):'',qs.length?plural(qs.length,'quote'):''].filter(Boolean).join(' and ');
   if(!(await ask(more?`Delete ${c.name||'this customer'} and their ${more}? This can't be undone.`:`Delete ${c.name||'this customer'}?`,'Delete')))return;
-  hideModal();for(const q of qs)await del('quo',q.id);for(const v of vs)await del('vis',v.id);await del('cus',id);toast('Customer deleted')}
+  hideModal();for(const q of qs)if(!(await del('quo',q.id)))return;for(const v of vs)if(!(await del('vis',v.id)))return;if(await del('cus',id))toast('Customer deleted')}
 
 /* ---------- product picker (windows and quote lines) ---------- */
 const GROUPS=['Headrail','Bottom rail','Chain','Side track'],GL={Headrail:'Headrail','Bottom rail':'Bottom rail',Chain:'Chain / motor','Side track':'Side track'};
@@ -463,7 +471,7 @@ function frHtml(){
   <p class="muted" style="font-size:13px">Tap one to put it in Freight. Uses Hande's weight and freight sheets; their final quote decides.${f.rough.length?' No weight formula for '+esc(f.rough.join(', '))+', so roller weights were used.':''}${f.wide?' Blinds wider than 98" must go by sea in a wooden box.':''}${f.big?' A box is over the courier size limit (length + 2×width + 2×height over 3 m).':''}</p>`;
 }
 function quoteHtml(){
-  const q=M.q,o=q.orderId&&S.ord.find(x=>x.id===q.orderId);
+  const q=M.q,o=linkedOrder(q);
   return head('Quote',q.no||'New quote',q.isNew?'':'Status: '+qStatus(q))+`<div class="mb"><div id="issues" class="issues" role="status" hidden></div>${o?`<div class="accept done"><span><b>Accepted.</b> Order ${esc(o.no)} is at <b>${esc(o.status)}</b>. Changes to this quote don't change the order.</span><button class="btn" data-act="o-open" data-id="${esc(o.id)}">Open order</button></div>`:`<div class="accept"><span>${q.carry?`<b>Moved back from an order.</b> Make the changes, then start the order again${paidQ(q)||q.carry.invoiceNo?': '+[paidQ(q)?money(paidQ(q))+' paid':'',q.carry.invoiceNo?'invoice #'+esc(q.carry.invoiceNo):''].filter(Boolean).join(' and ')+' will carry over':''}.`:'<b>Customer said yes?</b> Start the order to track it from the supplier to installation.'}</span><button class="btn pri" data-act="q-accept">Customer accepted → start order</button></div>`}
   <div class="grid g4"><label class="span2"><span>Customer<span class="rq" aria-hidden="true">*</span></span><span class="row"><select data-q="cusId"><option value="">Choose a customer…</option>${S.cus.slice().sort(byName).map(c=>`<option value="${esc(c.id)}" ${c.id===q.cusId?'selected':''}>${esc(c.name)}${c.company?' ('+esc(c.company)+')':''}</option>`).join('')}</select><button class="btn" data-act="q-newcus">New</button></span></label>
   <label>Quote date<input type="date" data-q="date" value="${esc(q.date)}"></label><label>Valid until<input type="date" data-q="valid" value="${esc(q.valid)}"></label>
@@ -478,7 +486,7 @@ function quoteHtml(){
   <div class="mf"><div class="mini" id="qmini">${qMini()}</div><div class="acts"><button class="btn" data-act="q-copy">Copy email</button><button class="btn" data-act="q-pdf">Quote PDF</button><button class="btn pri" data-act="q-save">Save</button></div></div>`;
 }
 function showNewCus(){$('#newcus').innerHTML=`<div class="box" style="margin-top:12px"><div class="grid g4"><label>Name<input id="nc-name"></label><label>Phone<input id="nc-phone" inputmode="tel"></label><label>Email<input id="nc-email" inputmode="email"></label><label>Address<input id="nc-address"></label></div><div class="acts" style="margin-top:10px"><button class="btn pri" data-act="q-cussave">Add customer</button></div></div>`;$('#nc-name').focus()}
-async function saveNewCus(){const c={id:uid('c'),name:val('nc-name'),company:'',phone:val('nc-phone'),email:val('nc-email'),address:val('nc-address'),notes:''};if(!c.name){toast('Add a name');return}await put('cus',c,true);if(M.kind==='visit'){M.v.cusId=c.id;if(!M.v.address)M.v.address=c.address;M.dirty=true;showModal(visitHtml());touch()}else{M.q.cusId=c.id;M.dirty=true;showModal(quoteHtml())}}
+async function saveNewCus(){const c={id:uid('c'),name:val('nc-name'),company:'',phone:val('nc-phone'),email:val('nc-email'),address:val('nc-address'),notes:''};if(!c.name){toast('Add a name');return}if(!(await put('cus',c,true)))return;if(M.kind==='visit'){M.v.cusId=c.id;if(!M.v.address)M.v.address=c.address;M.dirty=true;showModal(visitHtml());touch()}else{M.q.cusId=c.id;M.dirty=true;showModal(quoteHtml())}}
 async function saveQuote(quiet){
   const q=M.q;if(!q.cusId){toast('Choose a customer first');return false}
   if(!q.no){let n=await nextNo('quote');if(n==null)return false;const pre='VPB-'+initials(CUS(q.cusId))+'-';while(S.quo.some(x=>x.no&&x.no.endsWith('-'+n)))n=await nextNo('quote');q.no=pre+n}
@@ -487,19 +495,20 @@ async function saveQuote(quiet){
   const h=$('#sheet .mh h2');if(h)h.textContent=q.no;const ni=$('[data-q=no]');if(ni)ni.value=q.no;
   if(!quiet)toast('Quote '+q.no+' saved');return true;
 }
-async function delQuote(){const q=M.q,o=hasOrder(q)&&S.ord.find(x=>x.id===q.orderId);
+async function delQuote(){const q=M.q,o=linkedOrder(q);
   if(o){await ask(`Quote ${q.no} has order ${o.no} (${o.status}). Open the order and use "Back to quote", or cancel and delete the order, before deleting this quote.`,'OK');return}
   const v=S.vis.find(x=>x.quoteId===q.id||(q.visitId&&x.id===q.visitId));
-  if(!(await ask(`Delete quote ${q.no||''}?${v?' Its site visit goes back to Measured.':''}`,'Delete')))return;
-  hideModal();await del('quo',q.id);if(v&&(v.quoteId===q.id||v.status==='Quoted'))await put('vis',{...clone(v),quoteId:'',status:'Open'},true)}
+  if(!(await ask(`Delete quote ${q.no||''}?${v?' Its site visit goes back to Measured.':''}${paidQ(q)?' Warning: it carries '+money(paidQ(q))+' in payments from its old order, and they will be deleted too.':''}`,'Delete')))return;
+  hideModal();if(!(await del('quo',q.id)))return;if(v&&(v.quoteId===q.id||v.status==='Quoted'))await put('vis',{...clone(v),quoteId:'',status:'Open'},true)}
 function snapLines(t){return t.L.map(l=>({room:l.room,label:l.label,pdfLabel:l.pdfLabel,code:l.it?l.it.code||'':'',style:l.it?l.it.style||'':'',size:l.it?l.it.size||'':'',collection:l.it?l.it.collection||'':'',colour:l.it?l.it.colour||'':'',type:l.type,w:l.w,h:l.h,qty:l.qty,mount:l.mount,side:l.side,spec:l.spec,opts:optNames(l),sel:Object.fromEntries(GROUPS.map(g=>[g,(l.opts||[]).map(id=>S.opt.find(o=>o.id===id)).filter(o=>o&&o.group===g).map(o=>o.name).join(', ')])),area:Math.round(l.area*1e4)/1e4,rate:l.rate,usd:l.usd==null?null:r2(l.usd)}))}
 async function acceptQuote(){
+  {const ex=linkedOrder(M.q);if(ex){openOrder(ex.id);toast(M.q.no+' already has order '+ex.no);return}}
   if(!(await saveQuote(true)))return;const q=M.q;
   const t=totals(q),{L,...tt}=t,d=today();
   if(!(await ask(`Customer accepted ${q.no} for ${money(t.total)}? This starts an order you can track.`,'Start order')))return;
   const o={id:uid('o'),no:q.no,quoteId:q.id,cusId:q.cusId,created:d,quoteDate:q.date,status:'Confirmed',history:[{s:'Confirmed',d,n:'Customer accepted quote '+q.no}],lines:snapLines(t),t:tt,payments:[],invoiceNo:'',invoiceDate:'',sup:{name:S.st.supplier||'',ref:'',costCad:'',freightCad:tt.freightUsd?String(r2(tt.freightUsd*tt.fx)):'',method:'Sea',tracking:'',eta:''},notes:q.notes||'',internal:q.internal||''};
   if(q.carry){const c=q.carry;Object.assign(o,{created:c.created||o.created,payments:c.payments||[],invoiceNo:c.invoiceNo||'',invoiceDate:c.invoiceDate||'',history:[...(c.history||[]),{s:'Confirmed',d,n:'Customer accepted '+q.no+' again'}]});if(c.sup&&Object.values(c.sup).some(Boolean))o.sup={...o.sup,...c.sup};if(c.notes&&!o.notes)o.notes=c.notes;delete q.carry}
-  await put('ord',o,true);q.status='Accepted';q.orderId=o.id;await put('quo',q);M.dirty=false;openOrder(o.id);toast(o.history.length>1?'Order confirmed again':'Order started');
+  if(!(await put('ord',o,true)))return;q.status='Accepted';q.orderId=o.id;await put('quo',q);M.dirty=false;openOrder(o.id);toast(o.history.length>1?'Order confirmed again':'Order started');
 }
 function quoteEmail(q){
   const t=totals(q),c=CUS(q.cusId)||{},st=S.st,n=t.L.reduce((s,l)=>s+l.qty,0);
@@ -514,7 +523,7 @@ const visHas=v=>v.windows.some(w=>w.room||w.wr.some(Boolean)||w.hr.some(Boolean)
 function vMeasure(){
   const L=S.vis.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.updated||'').localeCompare(a.updated||''));
   return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Site visits</h1><p class="sub">Measure each window onsite, then turn the visit into a quote with one tap.</p></div><button class="btn pri" data-act="v-new">New site visit</button></div>
-  <div style="margin-top:20px">${L.length?`<div class="cards">${L.map(v=>`<button class="ocard" data-act="v-open" data-id="${esc(v.id)}"><span class="vh" style="align-items:center"><b>${esc(v.cusId?cname(v.cusId):'No customer yet')}</b>${pill(v.status||'Open')}</span><small>${fd(v.date)} · ${plural(v.windows.length,'window')}${v.address?' · '+esc(v.address):''}</small></button>`).join('')}</div>`:'<div class="empty">No site visits yet. Start one when you are at the customer’s place.</div>'}</div></div></section>`;
+  <div style="margin-top:20px">${L.length?`<div class="cards">${L.map(v=>`<button class="ocard" data-act="v-open" data-id="${esc(v.id)}"><span class="vh" style="align-items:center"><b>${esc(v.cusId?cname(v.cusId):'No customer yet')}</b>${pill(visStatus(v))}</span><small>${fd(v.date)} · ${plural(v.windows.length,'window')}${v.address?' · '+esc(v.address):''}</small></button>`).join('')}</div>`:'<div class="empty">No site visits yet. Start one when you are at the customer’s place.</div>'}</div></div></section>`;
 }
 function openVisit(id,cusId){
   let v=id?S.vis.find(x=>x.id===id):null;const c=CUS(cusId);
@@ -552,8 +561,8 @@ function winHtml(w,i){
 const winsHtml=()=>M.v.windows.map(winHtml).join('');
 const vState=t=>{const e=$('#vstate');if(e)e.textContent=plural(M.v.windows.length,'window')+' · '+t};
 function visitHtml(){
-  const v=M.v,qt=v.quoteId&&S.quo.find(q=>q.id===v.quoteId);
-  return head('Site visit',v.cusId?cname(v.cusId):'New site visit',v.status==='Quoted'?(qt?'Quoted in '+qt.no:'Quoted'):'')+`<div class="mb"><div id="issues" class="issues" role="status" hidden></div>
+  const v=M.v,qt=visQuote(v);
+  return head('Site visit',v.cusId?cname(v.cusId):'New site visit',visStatus(v)==='Quoted'?(qt?'Quoted in '+qt.no:'Quoted'):'')+`<div class="mb"><div id="issues" class="issues" role="status" hidden></div>${visStatus(v)==='Quoted'?`<div class="accept done"><span><b>Already quoted${qt?' in '+esc(qt.no):''}.</b> The quote has its own copy of these sizes, so changes here don't update it. Change the quote too.</span>${qt?`<button class="btn" data-act="q-open" data-id="${esc(qt.id)}">Open quote</button>`:''}</div>`:''}
   <div class="grid g4"><label class="span2"><span>Customer<span class="rq" aria-hidden="true">*</span></span><span class="row"><select data-v="cusId"><option value="">Choose a customer…</option>${S.cus.slice().sort(byName).map(c=>`<option value="${esc(c.id)}" ${c.id===v.cusId?'selected':''}>${esc(c.name)}${c.company?' ('+esc(c.company)+')':''}</option>`).join('')}</select><button class="btn" data-act="v-newcus">New</button></span></label>
   <label>Visit date<input type="date" data-v="date" value="${esc(v.date)}"></label><label>Measuring in<select data-v="unit">${[['cm','cm'],['in','inches'],['mm','mm']].map(([k,l])=>`<option value="${k}" ${v.unit===k?'selected':''}>${l}</option>`).join('')}</select></label>
   <label class="span2">Site address<input data-v="address" value="${esc(v.address)}"></label><label class="span2">Measured by<input data-v="by" value="${esc(v.by)}"></label>
@@ -578,7 +587,7 @@ async function saveVisit(quiet){
   const ok=await put('vis',v);if(M.v===v&&M.seq===seq){if(ok)M.dirty=false;vState(ok?'Saved':'Not saved')}
   if(!quiet&&ok)toast('Site visit saved');return ok;
 }
-async function delVisit(){const v=M.v,q=S.quo.find(x=>x.visitId===v.id||x.id===v.quoteId);if(!(await ask(`Delete this site visit and its measurements?${q?' Quote '+q.no+' is kept.':''}`,'Delete')))return;M.dirty=false;hideModal();await del('vis',v.id);if(q&&q.visitId===v.id)await put('quo',{...clone(q),visitId:''},true)}
+async function delVisit(){const v=M.v,q=S.quo.find(x=>x.visitId===v.id||x.id===v.quoteId);if(!isAdmin()&&visStatus(v)==='Quoted'){toast('Only the admin can delete a site visit that has been quoted');return}if(!(await ask(`Delete this site visit and its measurements?${q?' Quote '+q.no+' is kept.':''}`,'Delete')))return;M.dirty=false;hideModal();if(!(await del('vis',v.id)))return;if(q&&q.visitId===v.id)await put('quo',{...clone(q),visitId:''},true)}
 function visitText(v){
   const c=CUS(v.cusId)||{};return[`Site measurements: ${c.name||''}${v.address?', '+v.address:''}, ${fd(v.date)}`,'',...v.windows.map((w,i)=>{const u=winUse(w,v.unit),it=ITEM(w.itemId);return`${i+1}. ${w.room||'Window'}: ${u.w||'?'} x ${u.h||'?'} ${v.unit} (${mountLabel(w.mount).toLowerCase()}, ${w.side==='Motor'?'motorized':'chain '+w.side}${w.depth?', depth '+w.depth:''})${prodText(w)?' - '+prodText(w):''}${w.notes?'. '+w.notes:''}`}),...(v.notes?['',v.notes]:[]),'',v.by?'Measured by '+v.by:''].join('\n').trim();
 }
@@ -647,21 +656,21 @@ function orderHtml(o){
 const curO=()=>clone(S.ord.find(x=>x.id===M.id));
 async function setStatus(s){const o=curO();if(!o||o.status===s)return;const from=o.status,back=s!=='Cancelled'&&from!=='Cancelled'&&OST.indexOf(s)<OST.indexOf(from);
   if(s==='Cancelled'){}else if(from==='Cancelled'){if(!(await ask(`Reopen ${o.no} at "${s}"?`,'Reopen')))return}else if(back&&!(await ask(`Move ${o.no} back from "${from}" to "${s}"?`,'Move back')))return;
-  const note=val('o-note')||(from==='Cancelled'?'Reopened':back?'Moved back from '+from:'');o.status=s;o.history=[...(o.history||[]),{s,d:val('o-date')||today(),n:note}];await put('ord',o,true);openOrder(o.id);render();toast((back?'Moved back to ':from==='Cancelled'?'Reopened at ':'Status: ')+s)}
+  const note=val('o-note')||(from==='Cancelled'?'Reopened':back?'Moved back from '+from:'');o.status=s;o.history=[...(o.history||[]),{s,d:val('o-date')||today(),n:note}];const ok=await put('ord',o,true);openOrder(o.id);render();if(ok)toast((back?'Moved back to ':from==='Cancelled'?'Reopened at ':'Status: ')+s)}
 async function toQuote(){const o=curO();if(!o)return;const q=S.quo.find(x=>x.id===o.quoteId);if(!q){toast('The quote for this order was deleted, so it can’t go back to a quote');return}
   const paid=paidOf(o),keep=[paid?money(paid)+' in payments':'',o.invoiceNo?'invoice #'+o.invoiceNo:''].filter(Boolean).join(' and ');
   if(!(await ask(`Move ${o.no} back to a Sent quote? The order is taken off the order list and the quote opens again so you can change it.${keep?' The '+keep+' are kept and come back when the customer accepts again.':''}`,'Back to quote')))return;
   const d=val('o-date')||today(),n=val('o-note');
   const carry={created:o.created,payments:o.payments||[],invoiceNo:o.invoiceNo||'',invoiceDate:o.invoiceDate||'',sup:o.sup||{},notes:o.notes||'',history:[...(o.history||[]),{s:'Back to quote',d,n:n||'Moved back from '+o.status+' to a Sent quote'}]};
   const q2={...clone(q),status:'Sent',orderId:'',carry,updated:today()};
-  if(!(await put('quo',q2,true)))return;hideModal();await del('ord',o.id);openQuote(q2.id);toast(o.no+' is back to a Sent quote')}
+  if(!(await put('quo',q2,true)))return;hideModal();if(!(await del('ord',o.id)))return;openQuote(q2.id);toast(o.no+' is back to a Sent quote')}
 const lastOpen=o=>{const h=(o.history||[]).filter(x=>x.s!=='Cancelled').pop();return h&&OST.includes(h.s)?h.s:'Confirmed'};
-async function addPay(){const a=num(val('pa-amt'));if(!a){toast('Enter an amount');return}const o=curO();o.payments=[...(o.payments||[]),{date:val('pa-date')||today(),amount:r2(a),method:val('pa-m'),note:val('pa-note')}];await put('ord',o,true);openOrder(o.id);render();toast('Payment added')}
+async function addPay(){const a=num(val('pa-amt'));if(!a||a<0){toast('Enter an amount above $0');return}const o=curO(),b0=bal(o);if(a>b0+0.004&&!(await ask(`${money(a)} is more than the ${money(b0)} balance. Record it anyway?`,'Record payment')))return;o.payments=[...(o.payments||[]),{date:val('pa-date')||today(),amount:r2(a),method:val('pa-m'),note:val('pa-note')}];const ok=await put('ord',o,true);openOrder(o.id);render();if(ok)toast('Payment added')}
 async function delPay(j){if(!(await ask('Remove this payment?','Remove')))return;const o=curO();o.payments.splice(j,1);await put('ord',o,true);openOrder(o.id);render()}
-async function saveSup(){const o=curO();o.sup={...(o.sup||{})};for(const k of['name','ref','costCad','freightCad','method','tracking','eta'])o.sup[k]=val('su-'+k);delete o.sup.costUsd;delete o.sup.freightUsd;await put('ord',o,true);openOrder(o.id);render();toast('Supplier details saved')}
-async function makeInvoice(){let n=await nextNo('invoice');if(n==null)return;while(S.ord.some(x=>String(x.invoiceNo)===String(n)))n=await nextNo('invoice');const o=curO();o.invoiceNo=String(n);o.invoiceDate=today();await put('ord',o,true);openOrder(o.id);toast('Invoice #'+n+' created')}
+async function saveSup(){const o=curO();o.sup={...(o.sup||{})};for(const k of['name','ref','costCad','freightCad','method','tracking','eta'])o.sup[k]=val('su-'+k);delete o.sup.costUsd;delete o.sup.freightUsd;const ok=await put('ord',o,true);openOrder(o.id);render();if(ok)toast('Supplier details saved')}
+async function makeInvoice(){let n=await nextNo('invoice');if(n==null)return;while(S.ord.some(x=>String(x.invoiceNo)===String(n)))n=await nextNo('invoice');const o=curO();o.invoiceNo=String(n);o.invoiceDate=today();const ok=await put('ord',o,true);openOrder(o.id);if(ok)toast('Invoice #'+n+' created')}
 async function cancelOrder(){if(!(await ask('Cancel order '+curO().no+'? You can still see it under Cancelled.','Cancel order')))return;await setStatus('Cancelled')}
-async function delOrder(){if(!(await ask('Delete this order for good? Its quote goes back to Declined.','Delete')))return;const id=M.id,q=S.quo.find(x=>x.orderId===id);hideModal();await del('ord',id);if(q)await put('quo',{...clone(q),orderId:'',status:'Declined'},true)}
+async function delOrder(){if(!(await ask('Delete this order for good? Its quote goes back to Declined.','Delete')))return;const id=M.id,od=S.ord.find(x=>x.id===id)||{},q=S.quo.find(x=>x.orderId===id||x.id===od.quoteId);hideModal();if(!(await del('ord',id)))return;if(q)await put('quo',{...clone(q),orderId:'',status:'Declined'},true)}
 function supplierCsv(){const o=curO(),c=CUS(o.cusId)||{};saveFile(`${o.no} supplier order.csv`,toCsv([['Ref','Customer','#','Window','Type','Collection','Code','Colour','Width (mm)','Height (mm)','Qty','Mount','Control','Headrail','Bottom rail','Chain / motor','Other options','Specs'],...o.lines.map((l,i)=>{const s=l.sel||{},used=Object.values(s).join(', ');return[o.no,c.name||'',i+1,l.room,l.type,l.collection,l.code,l.colour,l.w||'',l.h||'',l.qty,l.mount,l.side,s.Headrail||'',s['Bottom rail']||'',s.Chain||'',(l.opts||[]).filter(n=>!used.split(', ').includes(n)).join('; '),l.spec]})]))}
 
 /* ---------- PDF ---------- */
@@ -750,7 +759,7 @@ document.addEventListener('input',e=>{
   if(id==='imp'){impPreview();return}
   if(M.kind==='visit'){visInput(el);return}
   if(M.kind!=='quote')return;const q=M.q;
-  if(el.dataset.q){const k=el.dataset.q;if(k==='status'&&el.value==='Accepted'&&!q.orderId){el.value=q.status||'Draft';if(needQuote('start the order'))acceptQuote();return}if(k==='status'&&el.value==='Sent'&&quoteIssues(q).length){el.value=q.status||'Draft';needQuote('mark it as sent');return}q[k]=el.value;M.dirty=true;if(k==='freightCad')q.freightUsd='';
+  if(el.dataset.q){const k=el.dataset.q;if(k==='status'&&el.value==='Accepted'&&!hasOrder(q)){el.value=q.status||'Draft';if(needQuote('start the order'))acceptQuote();return}if(k==='status'&&el.value==='Sent'&&quoteIssues(q).length){el.value=q.status||'Draft';needQuote('mark it as sent');return}q[k]=el.value;M.dirty=true;if(k==='freightCad')q.freightUsd='';
     if(k==='mode')$('#modeVal').outerHTML=modeVal(q);
     if(k==='install'){const ia=$('[data-q=installAmt]');ia.disabled=el.value!=='extra'}
     if(k==='cusId'||k==='date'){if(k==='date'&&q.isNew)q.valid=addDays(el.value||today(),+S.st.validDays||30),$('[data-q=valid]').value=q.valid}
