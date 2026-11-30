@@ -43,7 +43,7 @@ const VIEWS=[['home','Home','Home',I('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1
 /* ---------- lookups & maths ---------- */
 const ITEM=id=>S.cat.find(c=>c.id===id);
 const CUS=id=>S.cus.find(c=>c.id===id);
-const cname=id=>(CUS(id)||{}).name||'No customer';
+const cname=id=>(CUS(id)||{}).name||(id?'Deleted customer':'No customer');
 const hasPrice=i=>i&&i.price!==''&&i.price!=null&&!isNaN(+i.price);
 const itemLabel=(i,sep=' · ')=>i?[i.type,i.collection,i.colour,i.opacity].filter(Boolean).join(sep)+(i.code?' ('+i.code+')':''):'';
 const byName=(a,b)=>(a.name||'').localeCompare(b.name||'');
@@ -75,7 +75,7 @@ function linePrices(lines,regular){
   let acc=0;return lines.map((l,i)=>{if(i===lines.length-1)return r2(regular-acc);const p=r2(regular*l.usd/tot);acc=r2(acc+p);return p});
 }
 const hasOrder=q=>!!(q.orderId&&S.ord.some(o=>o.id===q.orderId));
-const qStatus=q=>hasOrder(q)?'Accepted':((q.status==='Draft'||q.status==='Sent')&&q.valid&&q.valid<today()?'Expired':q.status);
+const qStatus=q=>hasOrder(q)?'Accepted':q.status==='Accepted'?'Sent':((q.status==='Draft'||q.status==='Sent')&&q.valid&&q.valid<today()?'Expired':q.status);
 const paidOf=o=>r2((o.payments||[]).reduce((s,p)=>s+(+p.amount||0),0));
 const bal=o=>!o.t||o.status==='Cancelled'?0:r2(o.t.total-paidOf(o));
 function supCad(o){const s=o.sup||{},x=(o.t&&o.t.fx)||fx(),g=(c,u)=>num(s[c])!=null?num(s[c]):num(s[u])!=null?r2(num(s[u])*x):null;return{c:g('costCad','costUsd'),f:g('freightCad','freightUsd')}}
@@ -176,7 +176,7 @@ function vHome(){
   const act=live.filter(o=>o.status!=='Closed'),monO=live.filter(o=>(o.created||'').slice(0,7)===mon);
   const monSales=monO.reduce((s,o)=>s+o.t.total,0),monNet=monO.reduce((s,o)=>s+(o.t.sub||0),0),monPr=monO.map(profitOf),monP=monPr.reduce((s,p)=>s+p.v,0),noFr=monPr.filter(p=>p.noFr||!p.actual).length;
   const pays=[...live.flatMap(o=>o.payments||[]),...S.quo.flatMap(q=>(q.carry||{}).payments||[])].filter(p=>(p.date||'').slice(0,7)===mon),coll=pays.reduce((s,p)=>s+(+p.amount||0),0);
-  const won=S.quo.filter(q=>q.status==='Accepted').length,lost=S.quo.filter(q=>['Declined','Expired'].includes(qStatus(q))).length;
+  const won=S.quo.filter(q=>qStatus(q)==='Accepted').length,lost=S.quo.filter(q=>['Declined','Expired'].includes(qStatus(q))).length;
   const avg=live.length?live.reduce((s,o)=>s+o.t.total,0)/live.length:0,yr=live.filter(o=>(o.created||'').slice(0,4)===t.slice(0,4)).reduce((s,o)=>s+o.t.total,0);
   const pct=v=>Math.round(v)+'%',mName=new Date(t+'T12:00').toLocaleDateString('en-CA',{month:'long'});
   const title=owedSum>0?`${money(owedSum)} to collect`:act.length?`${plural(act.length,'order')} in progress`:'Ready for your next order';
@@ -238,7 +238,7 @@ function vQuotes(){
 function oCard(o){const i=OST.indexOf(o.status),b=bal(o);return`<button class="ocard" data-act="o-open" data-id="${esc(o.id)}"><span class="vh" style="align-items:center"><b>${esc(cname(o.cusId))}</b>${pill(o.status)}</span><small>${esc(o.no)} · ${plural(o.lines.reduce((s,l)=>s+(+l.qty||1),0),'blind')} · since ${fd(o.created)}</small><div class="prog">${OST.map((s,j)=>`<i class="${j<=i?'f':''}"></i>`).join('')}</div>${o.t?`<span class="vh"><span>${money(o.t.total)}</span><span class="${b>0?'warn':'muted'}">${b>0?'Owes '+money(b):'Paid'}</span></span>`:`<small>${(o.sup||{}).eta?'ETA '+fd(o.sup.eta):''}</small>`}</button>`}
 const paidQ=q=>r2(((q.carry||{}).payments||[]).reduce((s,p)=>s+(+p.amount||0),0));
 const blindsQ=q=>(q.lines||[]).reduce((s,l)=>s+(parseInt(l.qty)||1),0);
-const measured=()=>S.vis.filter(v=>v.status!=='Quoted').sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+const measured=()=>S.vis.filter(v=>v.status!=='Quoted'||(isAdmin()&&!S.quo.some(q=>q.id===v.quoteId||q.visitId===v.id))).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
 const inQuote=()=>isAdmin()?S.quo.filter(q=>['Draft','Sent'].includes(qStatus(q))).sort((a,b)=>(b.date||'').localeCompare(a.date||'')):[];
 function vCard(v){return`<button class="ocard" data-act="v-open" data-id="${esc(v.id)}"><span class="vh" style="align-items:center"><b>${esc(cname(v.cusId)||'No customer yet')}</b><span class="pill">Measured</span></span><small>Visited ${fd(v.date)} · ${plural((v.windows||[]).length,'window')}${v.address?' · '+esc(v.address):''}</small><span class="vh"><span class="muted">Not quoted yet</span>${isAdmin()?'<span class="link">Make quote →</span>':''}</span></button>`}
 function qCard(q){const t=totals(q);return`<button class="ocard" data-act="q-open" data-id="${esc(q.id)}"><span class="vh" style="align-items:center"><b>${esc(cname(q.cusId))}</b>${pill(qStatus(q))}</span><small>${esc(q.no)} · ${plural(blindsQ(q),'blind')} · valid until ${fd(q.valid)}${q.carry?' · back from order'+(paidQ(q)?', '+money(paidQ(q))+' paid':''):''}</small><span class="vh"><span>${money(t.total)}</span><span class="link">Open to accept →</span></span></button>`}
@@ -347,7 +347,11 @@ function openCus(id){
   <div class="mf"><span>${id&&isAdmin()?'<button class="btn danger ghost" data-act="c-del">Delete</button>':''}</span><div class="acts">${id?`<button class="btn" data-act="v-new" data-id="${esc(id)}">Site visit</button>${isAdmin()?`<button class="btn" data-act="q-new" data-id="${esc(id)}">New quote</button>`:''}`:''}<button class="btn pri" data-act="c-save">Save customer</button></div></div>`);
 }
 async function saveCus(){const o={...(M.id?CUS(M.id):{}),id:M.id||uid('c')};for(const k of['name','company','phone','email','address','notes'])o[k]=val('cu-'+k);if(!o.name){toast('Add a name');return}hideModal();await put('cus',o);toast('Customer saved')}
-async function delCus(){const used=S.quo.some(q=>q.cusId===M.id)||S.ord.some(o=>o.cusId===M.id);if(!(await ask(used?'This customer has quotes or orders, which will show "No customer". Delete anyway?':'Delete this customer?','Delete')))return;const id=M.id;hideModal();del('cus',id)}
+async function delCus(){const id=M.id,c=CUS(id)||{},os=S.ord.filter(o=>o.cusId===id),qs=S.quo.filter(q=>q.cusId===id),vs=S.vis.filter(v=>v.cusId===id);
+  if(os.length){await ask(`${c.name||'This customer'} has ${plural(os.length,'order')} (${os.map(o=>o.no+', '+o.status).join('; ')}). Cancel and delete ${os.length>1?'those orders':'that order'} first, then delete the customer.`,'OK');return}
+  const more=[vs.length?plural(vs.length,'site visit'):'',qs.length?plural(qs.length,'quote'):''].filter(Boolean).join(' and ');
+  if(!(await ask(more?`Delete ${c.name||'this customer'} and their ${more}? This can't be undone.`:`Delete ${c.name||'this customer'}?`,'Delete')))return;
+  hideModal();for(const q of qs)await del('quo',q.id);for(const v of vs)await del('vis',v.id);await del('cus',id);toast('Customer deleted')}
 
 /* ---------- product picker (windows and quote lines) ---------- */
 const GROUPS=['Headrail','Bottom rail','Chain','Side track'],GL={Headrail:'Headrail','Bottom rail':'Bottom rail',Chain:'Chain / motor','Side track':'Side track'};
@@ -483,7 +487,11 @@ async function saveQuote(quiet){
   const h=$('#sheet .mh h2');if(h)h.textContent=q.no;const ni=$('[data-q=no]');if(ni)ni.value=q.no;
   if(!quiet)toast('Quote '+q.no+' saved');return true;
 }
-async function delQuote(){if(!(await ask('Delete quote '+M.q.no+'?','Delete')))return;const id=M.q.id;hideModal();del('quo',id)}
+async function delQuote(){const q=M.q,o=hasOrder(q)&&S.ord.find(x=>x.id===q.orderId);
+  if(o){await ask(`Quote ${q.no} has order ${o.no} (${o.status}). Open the order and use "Back to quote", or cancel and delete the order, before deleting this quote.`,'OK');return}
+  const v=S.vis.find(x=>x.quoteId===q.id||(q.visitId&&x.id===q.visitId));
+  if(!(await ask(`Delete quote ${q.no||''}?${v?' Its site visit goes back to Measured.':''}`,'Delete')))return;
+  hideModal();await del('quo',q.id);if(v&&(v.quoteId===q.id||v.status==='Quoted'))await put('vis',{...clone(v),quoteId:'',status:'Open'},true)}
 function snapLines(t){return t.L.map(l=>({room:l.room,label:l.label,pdfLabel:l.pdfLabel,code:l.it?l.it.code||'':'',style:l.it?l.it.style||'':'',size:l.it?l.it.size||'':'',collection:l.it?l.it.collection||'':'',colour:l.it?l.it.colour||'':'',type:l.type,w:l.w,h:l.h,qty:l.qty,mount:l.mount,side:l.side,spec:l.spec,opts:optNames(l),sel:Object.fromEntries(GROUPS.map(g=>[g,(l.opts||[]).map(id=>S.opt.find(o=>o.id===id)).filter(o=>o&&o.group===g).map(o=>o.name).join(', ')])),area:Math.round(l.area*1e4)/1e4,rate:l.rate,usd:l.usd==null?null:r2(l.usd)}))}
 async function acceptQuote(){
   if(!(await saveQuote(true)))return;const q=M.q;
@@ -570,7 +578,7 @@ async function saveVisit(quiet){
   const ok=await put('vis',v);if(M.v===v&&M.seq===seq){if(ok)M.dirty=false;vState(ok?'Saved':'Not saved')}
   if(!quiet&&ok)toast('Site visit saved');return ok;
 }
-async function delVisit(){if(!(await ask('Delete this site visit and its measurements?','Delete')))return;const id=M.v.id;M.dirty=false;hideModal();del('vis',id)}
+async function delVisit(){const v=M.v,q=S.quo.find(x=>x.visitId===v.id||x.id===v.quoteId);if(!(await ask(`Delete this site visit and its measurements?${q?' Quote '+q.no+' is kept.':''}`,'Delete')))return;M.dirty=false;hideModal();await del('vis',v.id);if(q&&q.visitId===v.id)await put('quo',{...clone(q),visitId:''},true)}
 function visitText(v){
   const c=CUS(v.cusId)||{};return[`Site measurements: ${c.name||''}${v.address?', '+v.address:''}, ${fd(v.date)}`,'',...v.windows.map((w,i)=>{const u=winUse(w,v.unit),it=ITEM(w.itemId);return`${i+1}. ${w.room||'Window'}: ${u.w||'?'} x ${u.h||'?'} ${v.unit} (${mountLabel(w.mount).toLowerCase()}, ${w.side==='Motor'?'motorized':'chain '+w.side}${w.depth?', depth '+w.depth:''})${prodText(w)?' - '+prodText(w):''}${w.notes?'. '+w.notes:''}`}),...(v.notes?['',v.notes]:[]),'',v.by?'Measured by '+v.by:''].join('\n').trim();
 }
