@@ -132,9 +132,9 @@ function subscribe(){
   }).subscribe();
 }
 async function start(session){
-  const{data:pr,error}=await sb.from('ops_members').select('role,name').eq('user_id',session.user.id).maybeSingle();
+  const{data:pr,error}=await sb.from('ops_members').select('role,name,username').eq('user_id',session.user.id).maybeSingle();
   if(error||!pr){showLogin('This account has no access to the business app. Ask the admin.');await sb.auth.signOut();return}
-  ME={id:session.user.id,email:session.user.email,role:pr.role,name:pr.name};
+  ME={id:session.user.id,email:session.user.email,role:pr.role,name:pr.name,username:pr.username||session.user.email};
   document.body.classList.remove('out');$('#login').hidden=true;
   try{await loadAll()}catch(e){note('Could not load your data: '+(e.message||e)+'. Refresh to try again.')}
   subscribe();route();
@@ -145,14 +145,18 @@ function showLogin(msg,mode){
   document.body.classList.add('out');hideModal();const l=$('#login');l.hidden=false;
   const rec=mode==='recover';
   l.innerHTML=`<form class="lg" id="lgf"><span class="logo"><img src="${ASSET}logo.png" alt="Vision Printed Blinds" width="190" height="64"></span><div class="bar"></div><h1>${rec?'Set a new password':'Sign in'}</h1>
-  ${rec?'':'<label>Email<input id="lg-e" type="email" autocomplete="username" required></label>'}<label>${rec?'New password (8+ characters)':'Password'}<input id="lg-p" type="password" autocomplete="${rec?'new-password':'current-password'}" required minlength="${rec?8:1}"></label>
+  ${rec?'':'<label>Username<input id="lg-e" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>'}<label>${rec?'New password (8+ characters)':'Password'}<input id="lg-p" type="password" autocomplete="${rec?'new-password':'current-password'}" required minlength="${rec?8:1}"></label>
   <p class="err" id="lg-x">${esc(msg||'')}</p><button class="btn pri" type="submit">${rec?'Save password':'Sign in'}</button>${rec?'':'<button class="btn ghost" type="button" id="lg-f">Forgot password?</button>'}</form>`;
   $('#lgf').onsubmit=async e=>{e.preventDefault();const x=$('#lg-x');x.textContent='';
     if(rec){const{error}=await sb.auth.updateUser({password:$('#lg-p').value});if(error){x.textContent=error.message;return}toast('Password saved');const{data}=await sb.auth.getSession();if(data.session)start(data.session);return}
-    const{data,error}=await sb.auth.signInWithPassword({email:$('#lg-e').value.trim(),password:$('#lg-p').value});if(error){x.textContent=error.message==='Invalid login credentials'?'Wrong email or password.':error.message;return}start(data.session)};
-  const f=$('#lg-f');if(f)f.onclick=async()=>{const em=$('#lg-e').value.trim(),x=$('#lg-x');if(!em){x.textContent='Type your email first.';return}const{error}=await sb.auth.resetPasswordForEmail(em,{redirectTo:location.origin});x.textContent=error?error.message:'Check your email for a link to reset your password.'};
+    const em=await loginEmail($('#lg-e').value);if(!em){x.textContent='Wrong username or password.';return}
+    const{data,error}=await sb.auth.signInWithPassword({email:em,password:$('#lg-p').value});if(error){x.textContent=error.message==='Invalid login credentials'?'Wrong username or password.':error.message;return}start(data.session)};
+  const f=$('#lg-f');if(f)f.onclick=async()=>{const u=$('#lg-e').value.trim(),x=$('#lg-x');if(!u){x.textContent='Type your username first, then tap Forgot password.';return}
+    const em=await loginEmail(u);const done='If that username exists, a reset link is on its way to info@visionprintedblinds.ca. Open it on this device to set a new password.';if(!em){x.textContent=done;return}
+    const{error}=await sb.auth.resetPasswordForEmail(em,{redirectTo:location.origin+location.pathname});x.textContent=error?(/not authori[sz]ed|smtp|sending/i.test(error.message)?'Password emails aren’t switched on yet. Ask the admin to set a new password for you in Setup.':error.message):done};
   const first=$('#login input');first&&first.focus();
 }
+async function loginEmail(v){v=String(v||'').trim();if(!v)return null;if(v.includes('@'))return v;try{const{data,error}=await sb.rpc('ops_login_email',{p_username:v});return error?null:data}catch(e){return null}}
 async function boot(){
   if(!window.supabase){note('Could not load. Check your internet connection and refresh.');return}
   sb=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
@@ -171,6 +175,7 @@ function render(){
   const nav=VV.map(([k,l,s,i])=>`<a href="#${k}" class="${view===k?'on':''}" ${view===k?'aria-current="page"':''}>${i}<span class="l">${l}</span><span class="s">${s}</span></a>`).join('');
   $('#nav').innerHTML=nav;$('#bnav').innerHTML=BV.map(([k,l,s,i])=>`<a href="#${k}" class="${view===k?'on':''}" ${view===k?'aria-current="page"':''}>${i}<span class="s">${s}</span></a>`).join('');$('#gear').innerHTML=VIEWS[VIEWS.length-1][3];
   $('#main').innerHTML=({home:vHome,measure:vMeasure,catalog:vCatalog,quotes:vQuotes,orders:vOrders,customers:vCustomers,setup:vSetup})[view]();
+  if(view==='setup'&&isAdmin())loadTeam();
 }
 function route(){const h=location.hash.slice(1);view=VIEWS.some(v=>v[0]===h)&&(isAdmin()||h!=='quotes')?h:'home';render();scrollTo(0,0)}
 
@@ -180,7 +185,7 @@ function vHomeOp(){
   const pre=meas.length?grp('Measured',meas.length,meas.map(v=>`<button class="orow" data-act="v-open" data-id="${esc(v.id)}"><span class="l"><b>${esc(cname(v.cusId)||'No customer yet')}</b><small>Visited ${fd(v.date)} · ${plural((v.windows||[]).length,'window')} · waiting for a quote</small></span></button>`).join(''),-1):'';
   const groups=OST.slice(0,7).map((st,i)=>{const os=act.filter(o=>o.status===st);return os.length?grp(st,os.length,os.map(o=>{const eta=(o.sup||{}).eta;return`<button class="orow" data-act="o-open" data-id="${esc(o.id)}"><span class="l"><b>${esc(cname(o.cusId))}</b><small>${esc(o.no)} · ${plural(blinds(o),'blind')}${eta?' · ETA '+fd(eta):''}</small><span class="mini" aria-hidden="true">${OST.slice(0,7).map((x,j)=>`<i class="${j<=i?'on':''}"></i>`).join('')}</span></span></button>`}).join(''),i/6):''}).join('');
   const fig=(v,l)=>`<div><b>${v}</b><span>${l}</span></div>`;
-  return`<section class="band hero"><div class="wrap"><p class="sub">${fd(t)} · ${esc(ME?ME.email:'')}</p><h1>${meas.length?plural(meas.length,'site visit')+' waiting for a quote':act.length?plural(act.length,'order')+' in progress':'Ready to measure'}</h1>
+  return`<section class="band hero"><div class="wrap"><p class="sub">${fd(t)} · ${esc(ME?ME.username:'')}</p><h1>${meas.length?plural(meas.length,'site visit')+' waiting for a quote':act.length?plural(act.length,'order')+' in progress':'Ready to measure'}</h1>
   <div class="figs">${fig(meas.length,'Measured, not quoted')}${fig(act.length,'Orders in progress')}${fig(S.cus.length,'Customers')}${fig(S.cat.length,'Catalog items')}</div></div></section>
   <section class="band"><div class="wrap"><div class="vh"><div><h2>Current jobs</h2><p class="sub">${meas.length||act.length?'Every job from measurement to installation, grouped by where it is now. Tap one to open it.':'Nothing in progress. Start with a site visit.'}</p></div><div class="acts"><button class="btn" data-act="c-new">New customer</button><button class="btn pri" data-act="v-new">New site visit</button></div></div>
   ${pre}${groups}</div></section>`;
@@ -287,10 +292,16 @@ const SF=[['Business details',[['company','Business name'],['tagline','Tagline']
 ['Pricing',[['supplier','Main supplier'],['fx','US$ to CAD rate (converts supplier prices)','n'],['gst','GST %','n'],['validDays','Quote valid for (days)','n'],['insideDeduct','Inside-mount width deduction (mm)','n'],['minArea','Minimum billed area per blind (m²; zip screens 3)','n'],['defMode','Default pricing','mode'],['defMarkup','Default markup on cost (%)','n'],['defProfit','Default target profit ($)','n'],['defDiscount','Default discount shown (%)','n']]],
 ];
 const modeSel=(v,attr,lines)=>`<select ${attr}>${[['markup','Markup on cost (%)'],['profit','Target profit ($)'],['fixed','Fixed price before GST'],...(lines?[['lines','Set per window']]:[])].map(([k,l])=>`<option value="${k}" ${v===k?'selected':''}>${l}</option>`).join('')}</select>`;
+async function loadTeam(){const b=$('#team');if(!b)return;const{data,error}=await sb.from('ops_members').select('username,role,name').order('role');if(error){b.innerHTML='<p class="err">Could not load the team.</p>';return}
+  b.innerHTML=`<p class="muted" style="margin-top:0">Sign in with these usernames. “Forgot password” sends the reset link to info@visionprintedblinds.ca, or set a new password here.</p>`+data.map(m=>`<div class="tm"><div><b>${esc(m.username||'')}</b> · ${m.role==='admin'?'Admin':'Operator'}</div><div class="grid g4"><label>Username<input data-tm-user="${esc(m.username)}" value="${esc(m.username)}" autocapitalize="none" spellcheck="false"></label><label>New password (8+)<input type="password" autocomplete="new-password" data-tm-pw="${esc(m.username)}"></label><button class="btn" style="align-self:end" data-act="tm-save" data-id="${esc(m.username)}">Save</button></div></div>`).join('')}
+async function tmSave(u){const nu=($(`[data-tm-user="${CSS.escape(u)}"]`)||{}).value||'',pw=($(`[data-tm-pw="${CSS.escape(u)}"]`)||{}).value||'';let did=[];
+  if(nu.trim()&&nu.trim()!==u){const{error}=await sb.rpc('ops_set_username',{p_old:u,p_new:nu.trim()});if(error){toast(error.message);return}did.push('username');if(ME&&ME.username===u)ME.username=nu.trim()}
+  if(pw){const{error}=await sb.rpc('ops_set_password',{p_username:nu.trim()||u,p_password:pw});if(error){toast(error.message);return}did.push('password')}
+  if(!did.length){toast('Nothing to change');return}toast('Saved '+did.join(' and ')+' for '+(nu.trim()||u));loadTeam()}
 function vSetup(){
-  const st=S.st,acct=`<h3>Your account</h3><div class="box"><p><b>${esc(ME?ME.email:'')}</b> · ${ME&&ME.role==='admin'?'Admin':'Operator'}</p><div class="grid g4" style="margin-top:12px"><label class="span2">New password (8+ characters)<input id="pw1" type="password" autocomplete="new-password"></label><button class="btn" style="align-self:end" data-act="pw-save">Change password</button><button class="btn ghost" style="align-self:end" data-act="sign-out">Sign out</button></div></div>`;
+  const st=S.st,acct=`<h3>Your account</h3><div class="box"><p>Username <b>${esc(ME?ME.username:'')}</b> · ${ME&&ME.role==='admin'?'Admin':'Operator'}</p><div class="grid g4" style="margin-top:12px"><label class="span2">New password (8+ characters)<input id="pw1" type="password" autocomplete="new-password"></label><button class="btn" style="align-self:end" data-act="pw-save">Change password</button><button class="btn ghost" style="align-self:end" data-act="sign-out">Sign out</button></div></div>`;
   if(!isAdmin())return`<section class="band"><div class="wrap"><h1>Setup</h1><p class="sub">Business details, prices and numbering are managed by the admin.</p>${acct}</div></section>`;
-  return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Setup</h1><p class="sub">Your details on quotes and invoices, pricing defaults and numbering.</p></div><button class="btn pri" data-act="st-save">Save setup</button></div>${acct}
+  return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Setup</h1><p class="sub">Your details on quotes and invoices, pricing defaults and numbering.</p></div><button class="btn pri" data-act="st-save">Save setup</button></div>${acct}<h3>Team</h3><div class="box" id="team"><p class="muted">Loading…</p></div>
   ${SF.map(([h,fs])=>`<h3>${h}</h3><div class="grid g4">${fs.map(([k,l,t])=>`<label>${l}${t==='mode'?modeSel(st[k],`data-st="${k}"`):`<input data-st="${k}" ${t==='n'?'inputmode="decimal"':''} value="${esc(st[k])}">`}</label>`).join('')}</div>`).join('')}
   <h3>Numbering</h3><div class="grid g4"><label>Next quote number<input id="cn-quote" inputmode="numeric" value="${esc(S.cnt.quote)}"></label><label>Next invoice number<input id="cn-invoice" inputmode="numeric" value="${esc(S.cnt.invoice)}"></label></div>
   <h3>Printed terms</h3><div class="grid g4"><label class="span2">On quotes<textarea rows="4" data-st="terms">${esc(st.terms)}</textarea></label><label class="span2">On invoices<textarea rows="4" data-st="invTerms">${esc(st.invTerms)}</textarea></label></div>
@@ -761,8 +772,8 @@ const ACT={close:()=>closeModal(),go:v=>{location.hash=v},
 'v-wadd':()=>{const W=M.v.windows;W.push(newWin(W[W.length-1]));$('#wins').innerHTML=winsHtml();touch();const r=document.querySelectorAll('#wins .room');r[r.length-1].focus()},
 'v-wdup':i=>{const W=M.v.windows;W.splice(+i+1,0,{...clone(W[+i]),wid:uid('w'),room:''});$('#wins').innerHTML=winsHtml();touch()},
 'v-wdel':async i=>{if(M.v.windows.length<2){toast('Keep at least one window');return}if(!(await ask('Remove window '+(+i+1)+'?','Remove')))return;M.v.windows.splice(+i,1);$('#wins').innerHTML=winsHtml();touch()},
-'c-new':()=>openCus(),'c-open':id=>openCus(id),'c-save':saveCus,'c-del':delCus,'fr-use':v=>{if(M.kind!=='quote')return;M.q.freightCad=String(v);M.q.freightUsd='';M.dirty=true;const i=$('[data-q=freightCad]');if(i)i.value=v;updSum();toast('Freight set to '+money(+v)+' CAD')},'st-save':saveSetup,'st-backup':backup,'pw-save':savePw,'sign-out':async()=>{await sb.auth.signOut();ME=null;if(live)sb.removeChannel(live);live=null;showLogin()}};
-const ADMIN_ONLY=new Set(['cat-new','cat-edit','cat-save','cat-del','cat-import','cat-doimport','cat-export','opt-new','opt-edit','opt-save','opt-del','q-new','q-open','q-save','q-pdf','q-copy','q-accept','q-del','v-quote','o-next','o-set','o-pickset','o-toquote','o-pay','o-paydel','o-inv','o-invpdf','o-qpdf','o-csv','o-sup','o-cancel','o-del','c-del','st-save','st-backup']);
+'c-new':()=>openCus(),'c-open':id=>openCus(id),'c-save':saveCus,'c-del':delCus,'fr-use':v=>{if(M.kind!=='quote')return;M.q.freightCad=String(v);M.q.freightUsd='';M.dirty=true;const i=$('[data-q=freightCad]');if(i)i.value=v;updSum();toast('Freight set to '+money(+v)+' CAD')},'st-save':saveSetup,'st-backup':backup,'tm-save':u=>tmSave(u),'pw-save':savePw,'sign-out':async()=>{await sb.auth.signOut();ME=null;if(live)sb.removeChannel(live);live=null;showLogin()}};
+const ADMIN_ONLY=new Set(['cat-new','cat-edit','cat-save','cat-del','cat-import','cat-doimport','cat-export','opt-new','opt-edit','opt-save','opt-del','q-new','q-open','q-save','q-pdf','q-copy','q-accept','q-del','v-quote','o-next','o-set','o-pickset','o-toquote','tm-save','o-pay','o-paydel','o-inv','o-invpdf','o-qpdf','o-csv','o-sup','o-cancel','o-del','c-del','st-save','st-backup']);
 document.addEventListener('click',e=>{const a=e.target.closest('[data-act]');if(!a||a.disabled)return;if(ADMIN_ONLY.has(a.dataset.act)&&!isAdmin()){e.preventDefault();toast('Only the admin can do this.');return}const f=ACT[a.dataset.act];if(f){e.preventDefault();f(a.dataset.id)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#modal').hidden&&$('#ask').hidden)closeModal();if(e.key==='Enter'&&e.target.matches('tr[data-act]'))e.target.click()});
 $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()});

@@ -172,3 +172,5 @@ label.miss,p.miss{color:var(--warn)}
 .sum .tot input:focus{outline:3px solid #fff;outline-offset:1px}
 .sum .tot small{display:block;margin-top:6px;font-size:12.5px;color:#fff;opacity:.85}
 .sum .tot label{color:var(--onG);font:inherit}
+
+.tm{padding:12px 0;border-top:1px solid var(--line)}.tm:first-of-type{border-top:0;padding-top:4px}
