@@ -192,3 +192,6 @@ label.miss,p.miss{color:var(--warn)}
 .lrow small{font-size:13px;overflow-wrap:anywhere}.lrow b{font-weight:600}
 .mkv{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media (min-width:760px){.mkv{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.saved .svh{font:600 20px 'Space Grotesk',sans-serif;color:light-dark(#15803d,#4ade80);margin:0 0 8px}
+.lrow.hl{background:var(--hl);transition:background 1.5s ease-out}.lrow.hl.fade{background:transparent}
+:root{--hl:light-dark(#d4f2df,#14402a)}

@@ -784,14 +784,16 @@ function mRange(){
   if(P==='ty')return[`${y}-01-01`,`${y}-12-31`];if(P==='ly')return[`${y-1}-01-01`,`${y-1}-12-31`];
   if(P==='c')return[U.mA||'0000-01-01',U.mZ||'9999-12-31'];return['0000-01-01','9999-12-31'];
 }
+function perFor(d){const t=today();if(d.slice(0,7)===t.slice(0,7))return'tm';const y=+t.slice(0,4),m=+t.slice(5,7),lm=m===1?`${y-1}-12`:`${y}-${String(m-1).padStart(2,'0')}`;if(d.slice(0,7)===lm)return'lm';if(d.slice(0,4)===t.slice(0,4)&&d<=t)return'ty';return'all'}
+function savedBox(o,isNew,moved){return new Promise(res=>{const a=$('#ask');a.innerHTML=`<div class="askb saved" role="alertdialog" aria-modal="true" aria-labelledby="svT"><p class="svh" id="svT"><span aria-hidden="true">✓</span> Expense ${isNew?'added':'saved'}</p><p><b>${money(num(o.amount))}</b> to <b>${esc(o.vendor)}</b> on ${fd(o.date)}<br><span class="muted">${esc(o.cat)}${o.gst?' · GST '+money(num(o.gst)):''}${o.receipt?' · receipt attached':''}</span></p><p class="muted" style="font-size:14px">${view==='money'?(moved?`Showing ${esc(moved.toLowerCase())} so you can see it.`:''):`It’s on the Money page${moved?' under '+esc(moved.toLowerCase()):''}.`}</p><div class="acts"><button class="btn" id="askN">Add another</button><button class="btn pri" id="askY">Done</button></div></div>`;a.hidden=false;const done=v=>{a.hidden=true;res(v)};$('#askY').onclick=()=>done(false);$('#askN').onclick=()=>done(true);$('#askY').focus()})}
 const mLabel=ym=>new Date(ym+'-15T12:00').toLocaleDateString('en-CA',{month:'short',year:'numeric'});
 function unpaidBills(){const B=[];S.ord.filter(o=>o.status!=='Cancelled').forEach(o=>{const s=o.sup||{},{c,f}=supCad(o);if(c&&!s.costPaid)B.push({o,k:'costPaid',amt:c,l:'Blinds'});if(f&&!s.freightPaid)B.push({o,k:'freightPaid',amt:f,l:'Freight'})});return B}
 function mRows(){
   const[a,z]=mRange(),all=ledger(),R=all.filter(x=>x.date>=a&&x.date<=z),F=U.mF||'All',s=(U.mQ||'').toLowerCase();
   let bal=r2(all.filter(x=>x.date<a).reduce((t,x)=>t+(x.dir==='in'?x.amt:-x.amt),0));R.forEach(x=>{bal=r2(bal+(x.dir==='in'?x.amt:-x.amt));x.bal=bal});
   const V=R.filter(x=>(F==='All'||(F==='In')===(x.dir==='in'))&&(!s||[x.who,x.what,x.cat,x.date].join(' ').toLowerCase().includes(s))).reverse(),N=U.mN||100;
-  if(!V.length)return`<div class="empty">${all.length?'Nothing in this period.':'No money in or out yet. Payments you record on orders show here, and so do expenses you add.'}</div>`;
-  return`<div class="ledger">${V.slice(0,N).map(x=>`<button class="lrow" data-act="${x.act}" data-id="${esc(x.ref)}"><span class="l"><b>${esc(x.who)}</b>${x.what?`<small>${esc(x.what)}</small>`:''}<small class="muted">${fd(x.date)} · ${esc(x.cat)}${x.gst?' · GST '+money(x.gst):''}${x.rcpt?' · receipt ✓':''}</small></span><span class="r"><b class="${x.dir==='in'?'pos':'neg'}">${x.dir==='in'?'+':'−'}${money(x.amt)}</b><small class="muted">bal ${money(x.bal)}</small></span></button>`).join('')}</div>${V.length>N?`<button class="btn" style="margin-top:12px" data-act="m-more">Show more (${V.length-N} left)</button>`:''}`;
+  if(!V.length)return`<div class="empty">${all.length?(R.length?'Nothing matches.':`Nothing in this period. ${all.length} ${all.length===1?'entry is':'entries are'} on other dates. <button class="btn sm" data-act="m-all">Show all time</button>`):'No money in or out yet. Payments you record on orders show here, and so do expenses you add.'}</div>`;
+  return`<div class="ledger">${V.slice(0,N).map(x=>`<button class="lrow${x.k===U.hl?' hl':''}" data-act="${x.act}" data-id="${esc(x.ref)}"><span class="l"><b>${esc(x.who)}</b>${x.what?`<small>${esc(x.what)}</small>`:''}<small class="muted">${fd(x.date)} · ${esc(x.cat)}${x.gst?' · GST '+money(x.gst):''}${x.rcpt?' · receipt ✓':''}</small></span><span class="r"><b class="${x.dir==='in'?'pos':'neg'}">${x.dir==='in'?'+':'−'}${money(x.amt)}</b><small class="muted">bal ${money(x.bal)}</small></span></button>`).join('')}</div>${V.length>N?`<button class="btn" style="margin-top:12px" data-act="m-more">Show more (${V.length-N} left)</button>`:''}`;
 }
 function vMoney(){
   const[a,z]=mRange(),R=ledger().filter(x=>x.date>=a&&x.date<=z),ins=R.filter(x=>x.dir==='in'),outs=R.filter(x=>x.dir==='out');
@@ -846,9 +848,15 @@ async function saveExp(){
   if(g<0||g>a){toast('GST must be between $0 and the amount');return}
   e.amount=String(r2(a));e.gst=g?String(r2(g)):'';
   const isNew=!M.id,o={...e,id:M.id||uid('x'),created:e.created||today()};
+  const dup=S.exp.find(x=>x.id!==o.id&&x.date===o.date&&r2(num(x.amount)||0)===r2(a)&&String(x.vendor||'').trim().toLowerCase()===o.vendor.trim().toLowerCase());
+  if(dup&&!(await ask(`You already have ${money(a)} to ${dup.vendor} on ${fd(dup.date)}. Save this one too?`,'Save anyway')))return;
   if(M.file){const up=await upReceipt(o.id,M.file);if(!up)return;const old=o.receipt;o.receipt=up;o.rName=M.file.name;if(old)sb.storage.from('ops-receipts').remove([old]).catch(()=>{})}
   if(M.rDrop){sb.storage.from('ops-receipts').remove([M.rDrop]).catch(()=>{})}
-  hideModal();if(await put('exp',o))toast(isNew?'Expense added':'Expense saved');
+  const[pa,pz]=mRange(),per=o.date>=pa&&o.date<=pz?(U.mP||'tm'):perFor(o.date),moved=per!==(U.mP||'tm')?MPER.find(x=>x[0]===per)[1]:'';
+  U.mP=per;U.mF='All';U.mQ='';U.mN=100;U.hl=o.id;
+  hideModal();if(!(await put('exp',o)))return;
+  const more=await savedBox(o,isNew,moved);if(more){openExp(null,o.orderId||'');return}
+  const r=document.querySelector('#mList .hl');if(r){r.scrollIntoView({block:'center'});setTimeout(()=>r.classList.add('fade'),2500)}
 }
 async function upReceipt(id,f){
   if(f.size>10485760){toast('That file is over 10 MB. Take a smaller photo.');return null}
@@ -882,7 +890,7 @@ const ACT={close:()=>closeModal(),go:v=>{location.hash=v},
 'x-new':async id=>{if(M.kind==='order'&&id)hideModal();openExp(null,id||'')},'x-open':async id=>{if(M.kind==='order')hideModal();openExp(id)},'x-save':saveExp,'x-del':delExp,'x-rview':viewReceipt,
 'x-gst5':()=>{const a=num(val('x-amount'));if(!a){toast('Enter the amount first');return}$('#x-gst').value=gstIn(a).toFixed(2)},
 'x-rdel':()=>{M.rDrop=M.e.receipt;M.e.receipt='';M.e.rName='';$('#x-rc').innerHTML=rcptHtml(M.e)},'x-rclear':()=>{M.file=null;$('#x-rc').innerHTML=rcptHtml(M.e)},
-'m-f':f=>{U.mF=f;U.mN=100;render()},'m-more':()=>{U.mN+=200;$('#mList').innerHTML=mRows()},'m-billpaid':billPaid,'m-csv':moneyCsv,
+'m-f':f=>{U.mF=f;U.mN=100;render()},'m-all':()=>{U.mP='all';U.mN=100;render()},'m-more':()=>{U.mN+=200;$('#mList').innerHTML=mRows()},'m-billpaid':billPaid,'m-csv':moneyCsv,
 'c-new':()=>openCus(),'c-open':id=>openCus(id),'c-save':saveCus,'c-del':delCus,'fr-use':v=>{if(M.kind!=='quote')return;M.q.freightCad=String(v);M.q.freightUsd='';M.dirty=true;const i=$('[data-q=freightCad]');if(i)i.value=v;updSum();toast('Freight set to '+money(+v)+' CAD')},'st-save':saveSetup,'st-backup':backup,'tm-save':u=>tmSave(u),'pw-save':savePw,'sign-out':async()=>{await sb.auth.signOut();ME=null;if(live)sb.removeChannel(live);live=null;showLogin()}};
 const ADMIN_ONLY=new Set(['x-new','x-open','x-save','x-del','x-rview','x-gst5','x-rdel','x-rclear','m-billpaid','m-csv','cat-new','cat-edit','cat-save','cat-del','cat-import','cat-doimport','cat-export','opt-new','opt-edit','opt-save','opt-del','q-new','q-open','q-save','q-pdf','q-copy','q-accept','q-del','v-quote','o-next','o-set','o-pickset','o-toquote','tm-save','o-pay','o-paydel','o-inv','o-invpdf','o-qpdf','o-csv','o-sup','o-cancel','o-del','c-del','st-save','st-backup']);
 document.addEventListener('click',e=>{const a=e.target.closest('[data-act]');if(!a||a.disabled)return;if(ADMIN_ONLY.has(a.dataset.act)&&!isAdmin()){e.preventDefault();toast('Only the admin can do this.');return}const f=ACT[a.dataset.act];if(f){e.preventDefault();f(a.dataset.id)}});
