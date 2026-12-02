@@ -166,9 +166,9 @@ label.miss,p.miss{color:var(--warn)}
 .devtag{color:#f59e0b!important;font-weight:700!important;letter-spacing:.03em}
 .env-dev .lg::before{content:'DEV \00B7  TEST COPY \00B7  not the live app';display:block;background:#f59e0b;color:#111;font-weight:700;font-size:12px;letter-spacing:.04em;text-align:center;border-radius:6px;padding:6px 8px;margin-bottom:14px}
 .env-dev .brand::after{content:'DEV';display:inline-flex;align-items:center;background:#f59e0b;color:#111;font:800 13px/1 Inter,system-ui,sans-serif;letter-spacing:.08em;padding:7px 10px;border-radius:6px;margin-left:10px;align-self:center}
-/* per-window final price */
-.lprice{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 16px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
-.lprice label{flex:0 1 240px}
-.lprice .lt{margin:0 0 10px;font-size:14px;color:var(--mut)}
-.lprice .lt b{color:var(--ink,inherit)}
-#totHint{display:block;margin-top:4px;font-size:12px}
+/* final price: typed straight into the Customer pays box */
+.sum .tot input{width:100%;margin-top:4px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.55);color:#fff;font:inherit;font-size:clamp(22px,5vw,30px);font-weight:700;padding:6px 10px;border-radius:8px}
+.sum .tot input::placeholder{color:#fff;opacity:.95}
+.sum .tot input:focus{outline:3px solid #fff;outline-offset:1px}
+.sum .tot small{display:block;margin-top:6px;font-size:12.5px;color:#fff;opacity:.85}
+.sum .tot label{color:var(--onG);font:inherit}
