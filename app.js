@@ -60,15 +60,25 @@ function calcLine(l){
   const rate=base==null?null:base+adj,qty=Math.max(1,parseInt(l.qty)||1);
   return{w,h,raw,area,rate,perPc,qty,usd:rate==null||!area?null:(area*rate+perPc)*qty,label:it?itemLabel(it):[l.type,l.custom||'Custom item'].filter(Boolean).join(' · '),pdfLabel:it?itemLabel(it,' - '):[l.type,l.custom||'Custom item'].filter(Boolean).join(' - '),type:it?it.type:(l.type||''),it};
 }
+function share(total,weights){
+  if(!weights||!weights.length||weights.some(w=>w==null))return null;const sum=weights.reduce((s,w)=>s+w,0),n=weights.length;
+  let acc=0;return weights.map((w,i)=>{if(i===n-1)return r2(total-acc);const v=r2(sum>0?total*w/sum:total/n);acc=r2(acc+v);return v});
+}
 function totals(q){
   const st=S.st,L=q.lines.map(l=>({...l,...calcLine(l)}));
   const missing=L.some(l=>l.usd==null),costUsd=L.reduce((s,l)=>s+(l.usd||0),0),x=fx(),fr=num(q.freightCad)!=null?num(q.freightCad)/x:(num(q.freightUsd)||0);
-  const costCad=r2((costUsd+fr)*x);let sub;
-  if(q.mode==='fixed')sub=r2(num(q.fixed)||0);else if(q.mode==='markup')sub=r2(costCad*(1+(num(q.markup)||0)/100));else sub=r2(costCad+(num(q.profit)||0));
-  const dp=Math.min(95,Math.max(0,num(q.discount)||0)),regular=dp?r2(sub/(1-dp/100)):sub,discAmt=r2(regular-sub);
-  const install=q.install||'included',installAmt=install==='extra'?r2(num(q.installAmt)||0):0;
-  const subtotal=r2(sub+installAmt),gstPct=+st.gst||0,gst=r2(subtotal*gstPct/100);
-  return{L,missing,costUsd:r2(costUsd),freightUsd:fr,fx:x,costCad,sub,dp,regular,discAmt,install,installAmt,subtotal,gstPct,gst,total:r2(subtotal+gst),profit:r2(sub-costCad)};
+  const costCad=r2((costUsd+fr)*x),byLine=q.mode==='lines';let sub,amts;
+  if(byLine){amts=L.map(l=>num(l.price)!=null?r2(num(l.price)*l.qty):null);sub=r2(amts.reduce((s,a)=>s+(a||0),0))}
+  else{if(q.mode==='fixed')sub=r2(num(q.fixed)||0);else if(q.mode==='markup')sub=r2(costCad*(1+(num(q.markup)||0)/100));else sub=r2(costCad+(num(q.profit)||0));amts=share(sub,L.map(l=>l.usd))}
+  const dp=Math.min(95,Math.max(0,num(q.discount)||0));
+  const install=q.install||'included',installAmt=install==='extra'?r2(num(q.installAmt)||0):0,gstPct=+st.gst||0;
+  const T=num(q.totalIncl),target=T!=null&&T>0?r2(T/(1+gstPct/100)-installAmt):null,totalSet=target!=null&&target>0;
+  if(totalSet){amts=share(target,amts&&amts.every(a=>a!=null)&&amts.some(a=>a>0)?amts:L.map(l=>l.usd));sub=target}
+  const regular=dp?r2(sub/(1-dp/100)):sub,discAmt=r2(regular-sub);
+  const subtotal=r2(sub+installAmt);let gst=r2(subtotal*gstPct/100),total=r2(subtotal+gst);if(totalSet){total=r2(T);gst=r2(total-subtotal)}
+  const regs=amts&&amts.every(a=>a!=null)?share(regular,amts):null;
+  L.forEach((l,i)=>{l.amt=amts?amts[i]:null;l.reg=regs?regs[i]:null});
+  return{L,missing,costUsd:r2(costUsd),freightUsd:fr,fx:x,costCad,sub,dp,regular,discAmt,install,installAmt,subtotal,gstPct,gst,total,profit:r2(sub-costCad),totalSet,byLine};
 }
 function linePrices(lines,regular){
   if(!lines.length||lines.some(l=>l.usd==null))return null;const tot=lines.reduce((s,l)=>s+l.usd,0);if(!tot)return null;
@@ -276,7 +286,7 @@ const SF=[['Business details',[['company','Business name'],['tagline','Tagline']
 ['Shipping estimate (from Hande)',[['expRate','Express rate (CNY per kg)','n'],['expOver','Express oversize fee (CNY per box)','n'],['expFx','Express CNY per US$','n'],['seaRate','Sea rate (CNY per kg)','n'],['seaOver','Sea oversize fee (CNY per box)','n'],['seaFx','Sea CNY per US$','n'],['overLen','Oversize box length over (cm)','n'],['volDiv','Volume weight divisor','n']]],
 ['Pricing',[['supplier','Main supplier'],['fx','US$ to CAD rate (converts supplier prices)','n'],['gst','GST %','n'],['validDays','Quote valid for (days)','n'],['insideDeduct','Inside-mount width deduction (mm)','n'],['minArea','Minimum billed area per blind (m²; zip screens 3)','n'],['defMode','Default pricing','mode'],['defMarkup','Default markup on cost (%)','n'],['defProfit','Default target profit ($)','n'],['defDiscount','Default discount shown (%)','n']]],
 ];
-const modeSel=(v,attr)=>`<select ${attr}>${[['markup','Markup on cost (%)'],['profit','Target profit ($)'],['fixed','Fixed price before GST']].map(([k,l])=>`<option value="${k}" ${v===k?'selected':''}>${l}</option>`).join('')}</select>`;
+const modeSel=(v,attr,lines)=>`<select ${attr}>${[['markup','Markup on cost (%)'],['profit','Target profit ($)'],['fixed','Fixed price before GST'],...(lines?[['lines','Set per window']]:[])].map(([k,l])=>`<option value="${k}" ${v===k?'selected':''}>${l}</option>`).join('')}</select>`;
 function vSetup(){
   const st=S.st,acct=`<h3>Your account</h3><div class="box"><p><b>${esc(ME?ME.email:'')}</b> · ${ME&&ME.role==='admin'?'Admin':'Operator'}</p><div class="grid g4" style="margin-top:12px"><label class="span2">New password (8+ characters)<input id="pw1" type="password" autocomplete="new-password"></label><button class="btn" style="align-self:end" data-act="pw-save">Change password</button><button class="btn ghost" style="align-self:end" data-act="sign-out">Sign out</button></div></div>`;
   if(!isAdmin())return`<section class="band"><div class="wrap"><h1>Setup</h1><p class="sub">Business details, prices and numbering are managed by the admin.</p>${acct}</div></section>`;
@@ -412,18 +422,19 @@ const newLine=p=>({lid:uid('l'),room:'',type:p?p.type||'':'',coll:p?p.coll||'':'
 function openQuote(id,cusId){
   const st=S.st;let q=id?S.quo.find(x=>x.id===id):null;
   q=q?clone(q):{id:uid('q'),no:'',cusId:cusId||'',date:today(),valid:addDays(today(),+st.validDays||30),status:'Draft',lines:[newLine()],freightUsd:'',mode:st.defMode,profit:st.defProfit,markup:st.defMarkup,fixed:'',discount:st.defDiscount,install:'included',installAmt:'',notes:'',internal:'',isNew:true};
-  M={kind:'quote',q,dirty:false};showModal(quoteHtml());
+  M={kind:'quote',q,dirty:false};showModal(quoteHtml());updLinePrices();
 }
 const prodOpts=sel=>[...new Set(S.cat.map(c=>c.type))].sort().map(t=>`<optgroup label="${esc(t)}">${S.cat.filter(c=>c.type===t).map(c=>`<option value="${esc(c.id)}" ${c.id===sel?'selected':''}>${esc([c.collection,c.colour,c.code].filter(Boolean).join(' · '))}${hasPrice(c)?'':' (no price)'}</option>`).join('')}</optgroup>`).join('');
 function lineHtml(l,i){
-  const it=ITEM(l.itemId);
+  const it=ITEM(l.itemId),byLine=M.q&&M.q.mode==='lines';
   const sel=(k,arr)=>`<select data-l="${k}">${arr.map(([v,t])=>`<option value="${esc(v)}" ${String(l[k])===v?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
   return`<div class="line" data-i="${i}"><div class="lh"><b>${i+1}</b><input class="room" data-l="room" value="${esc(l.room)}" placeholder="Room / window name *" aria-label="Room name (required)" aria-required="true"><span class="acts"><button class="btn sm" data-act="l-dup" data-id="${i}">Duplicate</button><button class="btn sm ghost" data-act="l-del" data-id="${i}">Remove</button></span></div>
   ${picker(l)}
   <div class="grid g6" style="margin-top:12px"><label><span>Width<span class="rq" aria-hidden="true">*</span></span><input data-l="w" inputmode="decimal" value="${esc(l.w)}"></label><label><span>Height<span class="rq" aria-hidden="true">*</span></span><input data-l="h" inputmode="decimal" value="${esc(l.h)}"></label><label>Unit${sel('unit',[['in','inches'],['ft','feet'],['cm','cm'],['mm','mm']])}</label>
   <label>Qty<input data-l="qty" inputmode="numeric" value="${esc(l.qty)}"></label><label><span>Mount<span class="rq" aria-hidden="true">*</span></span>${sel('mount',MOUNTS)}</label><label>Control${sel('side',[['R','Chain right'],['L','Chain left'],['Motor','Motorized']])}</label>
-  <label class="span3">Other specs (optional)<input data-l="spec" value="${esc(l.spec)}"></label><label>${it?'Override CAD/m²':'CAD/m²'}<input data-l="rateCad" inputmode="decimal" value="${esc(num(l.rateCad)!=null?l.rateCad:num(l.rate)!=null?r2(l.rate*fx()):'')}" placeholder="${it&&hasPrice(it)?r2(it.price*fx()):''}"></label></div>
-  <p class="calc" id="lc${i}">${lineCalcText(l)}</p></div>`;
+  <label class="span3">Other specs (optional)<input data-l="spec" value="${esc(l.spec)}"></label><label>${it?'Cost override, CAD/m²':'Cost, CAD/m²'}<input data-l="rateCad" inputmode="decimal" value="${esc(num(l.rateCad)!=null?l.rateCad:num(l.rate)!=null?r2(l.rate*fx()):'')}" placeholder="${it&&hasPrice(it)?r2(it.price*fx()):''}"></label></div>
+  <p class="calc" id="lc${i}">${lineCalcText(l)}</p>
+  <div class="lprice"><label><span>Final price each, before GST${byLine?'<span class="rq" aria-hidden="true">*</span>':''}</span><input data-l="price" inputmode="decimal" value="${byLine?esc(l.price||''):''}" aria-describedby="lt${i}"></label><p class="lt" id="lt${i}"></p></div></div>`;
 }
 function lineCalcText(l){
   const c=calcLine(l);if(!c.w||!c.h)return'Enter width and height.';
@@ -432,13 +443,19 @@ function lineCalcText(l){
   return`Production ${c.w} × ${c.h} mm (${inch(c.w)} × ${inch(c.h)}) · ${c.raw.toFixed(2)} m²${billed}${c.qty>1?' × '+c.qty:''} · ${c.rate==null?'<span class="warn">No sheet price: add it in the catalog or type a CAD/m² rate</span>':`${money(c.rate*fx())}/m²${c.perPc?' + '+money(c.perPc*fx())+'/blind':''} = cost ${money(c.usd*fx())} CAD`}${lim.length?` · <span class="warn">Supplier limit: ${lim.join(', ')}. Not covered by warranty.</span>`:''}`;
 }
 const linesHtml=()=>M.q.lines.map(lineHtml).join('');
-const modeVal=q=>`<label id="modeVal"><span>${q.mode==='fixed'?'Price before GST ($)':q.mode==='profit'?'Target profit ($)':'Markup (%)'}<span class="rq" aria-hidden="true">*</span></span><input data-q="${q.mode}" inputmode="decimal" value="${esc(q[q.mode])}"></label>`;
+const modeVal=q=>q.mode==='lines'?`<label id="modeVal"><span>Window prices</span><input disabled value="Set on each window"></label>`:`<label id="modeVal"><span>${q.mode==='fixed'?'Price before GST ($)':q.mode==='profit'?'Target profit ($)':'Markup (%)'}<span class="rq" aria-hidden="true">*</span></span><input data-q="${q.mode}" inputmode="decimal" value="${esc(q[q.mode])}"></label>`;
 function qSum(){
   const t=totals(M.q);
-  return`<dl class="sum"><div><dt>Supplier cost${t.freightUsd?' + freight':''}</dt><dd>${money(t.costCad)}${t.missing?' <small class="warn">incomplete</small>':''}</dd></div><div><dt>Your profit</dt><dd class="${t.profit<0?'warn':''}">${money(t.profit)}</dd></div><div><dt>Regular price</dt><dd>${money(t.regular)}</dd></div><div><dt>Discount ${t.dp}%</dt><dd>-${money(t.discAmt)}</dd></div><div><dt>Installation</dt><dd>${t.install==='extra'?money(t.installAmt):t.install==='included'?'Included':'Separate'}</dd></div><div><dt>Subtotal</dt><dd>${money(t.subtotal)}</dd></div><div><dt>GST ${t.gstPct}%</dt><dd>${money(t.gst)}</dd></div><div class="tot"><dt>Customer pays</dt><dd>${money(t.total)}</dd></div></dl>`;
+  return`<dl class="sum"><div><dt>Supplier cost${t.freightUsd?' + freight':''}</dt><dd>${money(t.costCad)}${t.missing?' <small class="warn">incomplete</small>':''}</dd></div><div><dt>Your profit</dt><dd class="${t.profit<0?'warn':''}">${money(t.profit)}</dd></div><div><dt>Regular price</dt><dd>${money(t.regular)}</dd></div><div><dt>Discount ${t.dp}%</dt><dd>-${money(t.discAmt)}</dd></div><div><dt>Installation</dt><dd>${t.install==='extra'?money(t.installAmt):t.install==='included'?'Included':'Separate'}</dd></div><div><dt>Subtotal</dt><dd>${money(t.subtotal)}</dd></div><div><dt>GST ${t.gstPct}%</dt><dd>${money(t.gst)}</dd></div><div class="tot"><dt>Customer pays${t.totalSet?' <small>(set by you)</small>':''}</dt><dd>${money(t.total)}</dd></div></dl>`;
 }
 const qMini=()=>{const t=totals(M.q);return`<span>Profit<b class="${t.profit<0?'warn':''}">${money(t.profit)}</b></span><span>Total<b>${money(t.total)}</b></span>`};
-function updSum(){const a=$('#qsum'),b=$('#qmini'),f=$('#frbox');if(a)a.innerHTML=qSum();if(b)b.innerHTML=qMini();if(f)f.innerHTML=frHtml()}
+function updSum(){const a=$('#qsum'),b=$('#qmini'),f=$('#frbox');if(a)a.innerHTML=qSum();if(b)b.innerHTML=qMini();if(f)f.innerHTML=frHtml();updLinePrices()}
+function freezeLines(q){const t=totals(q);q.lines.forEach((ln,j)=>{const c=t.L[j];ln.price=c&&c.amt!=null?(c.amt/c.qty).toFixed(2):''})}
+function updLinePrices(){const q=M.q;if(M.kind!=='quote'||!q)return;const t=totals(q);
+  q.lines.forEach((l,i)=>{const inp=$(`#lines .line[data-i="${i}"] [data-l=price]`),lt=$('#lt'+i),c=t.L[i];if(!inp||!c)return;const each=c.amt!=null?r2(c.amt/c.qty):null;
+    if(document.activeElement!==inp)inp.value=t.byLine?(l.price||''):'';{const sp=inp.closest('label').querySelector('span'),has=sp&&sp.querySelector('.rq');if(sp&&t.byLine&&!has)sp.insertAdjacentHTML('beforeend','<span class="rq" aria-hidden="true">*</span>');if(has&&!t.byLine)has.remove()}inp.placeholder=each!=null?each.toFixed(2):'';
+    if(lt)lt.innerHTML=c.amt==null?'<span class="muted">No price yet</span>':`Line total <b>${money(c.amt)}</b>${c.qty>1?' ('+c.qty+' × '+money(each)+')':''}${t.dp&&c.reg!=null?' · shown as '+money(c.reg)+' before the '+t.dp+'% discount':''}${t.totalSet?' · <span class="warn">scaled to your final total</span>':''}`});
+  const ti=$('[data-q=totalIncl]');if(ti)ti.placeholder=money(totals({...q,totalIncl:''}).total)}
 /* ---------- shipping estimate (Hande's weight + freight sheets) ---------- */
 const ROLL={m:1.55,sqm:.6,pc:.468,per:4,cw:23,ch:21,add:.15};
 const WT={Roller:ROLL,Zebra:ROLL,Sheer:ROLL,Butterfly:ROLL,
@@ -480,15 +497,15 @@ function quoteHtml(){
   <label>Status${o?`<select disabled aria-describedby="stLock"><option>Accepted</option></select><small id="stLock" class="muted">Locked: this quote has an order</small>`:`<select data-q="status">${QST.map(s=>`<option ${s===q.status?'selected':''}>${s}</option>`).join('')}</select>`}</label><label>Quote number<input data-q="no" value="${esc(q.no)}" placeholder="Given when you save"></label></div>
   <div id="newcus"></div>
   <h3>Windows</h3><div id="lines">${linesHtml()}</div><button class="btn" data-act="l-add">+ Add window</button>
-  <h3>Pricing</h3><div class="grid g4"><label><span>Freight (CAD)<span class="rq" aria-hidden="true">*</span></span><input data-q="freightCad" inputmode="decimal" value="${esc(num(q.freightCad)!=null?q.freightCad:num(q.freightUsd)!=null?r2(q.freightUsd*fx()):'')}" placeholder="Enter 0 if none"></label><label><span>Price by<span class="rq" aria-hidden="true">*</span></span>${modeSel(q.mode,'data-q="mode"')}</label>${modeVal(q)}<label><span>Discount shown (%)<span class="rq" aria-hidden="true">*</span></span><input data-q="discount" inputmode="decimal" value="${esc(q.discount)}" placeholder="Enter 0 if none"></label>
-  <label><span>Installation<span class="rq" aria-hidden="true">*</span></span><select data-q="install">${[['included','Included'],['extra','Add a charge'],['separate','Quoted separately']].map(([k,l])=>`<option value="${k}" ${q.install===k?'selected':''}>${l}</option>`).join('')}</select></label><label>Installation charge ($)<input data-q="installAmt" inputmode="decimal" placeholder="If adding a charge" value="${esc(q.installAmt)}" ${q.install==='extra'?'':'disabled'}></label>
+  <h3>Pricing</h3><div class="grid g4"><label><span>Freight (CAD)<span class="rq" aria-hidden="true">*</span></span><input data-q="freightCad" inputmode="decimal" value="${esc(num(q.freightCad)!=null?q.freightCad:num(q.freightUsd)!=null?r2(q.freightUsd*fx()):'')}" placeholder="Enter 0 if none"></label><label><span>Price by<span class="rq" aria-hidden="true">*</span></span>${modeSel(q.mode,'data-q="mode"',true)}</label>${modeVal(q)}<label><span>Discount shown (%)<span class="rq" aria-hidden="true">*</span></span><input data-q="discount" inputmode="decimal" value="${esc(q.discount)}" placeholder="Enter 0 if none"></label>
+  <label><span>Installation<span class="rq" aria-hidden="true">*</span></span><select data-q="install">${[['included','Included'],['extra','Add a charge'],['separate','Quoted separately']].map(([k,l])=>`<option value="${k}" ${q.install===k?'selected':''}>${l}</option>`).join('')}</select></label><label>Installation charge ($)<input data-q="installAmt" inputmode="decimal" placeholder="If adding a charge" value="${esc(q.installAmt)}" ${q.install==='extra'?'':'disabled'}></label><label><span>Final total, incl. GST</span><input data-q="totalIncl" inputmode="decimal" value="${esc(q.totalIncl||'')}" placeholder="${money(totals({...q,totalIncl:''}).total)}" aria-describedby="totHint"><small id="totHint" class="muted">Optional. Leave empty to use the calculated total.</small></label>
   <label class="span2">Notes printed on the quote<textarea data-q="notes" rows="2">${esc(q.notes)}</textarea></label><label class="full">Internal notes (never printed)<textarea data-q="internal" rows="2">${esc(q.internal)}</textarea></label></div>
   <div class="box" id="frbox" style="margin-top:16px">${frHtml()}</div>
   <div id="qsum">${qSum()}</div>${q.isNew?'':'<p style="margin-top:28px"><button class="btn ghost danger" data-act="q-del">Delete this quote</button></p>'}</div>
   <div class="mf"><div class="mini" id="qmini">${qMini()}</div><div class="acts"><button class="btn" data-act="q-copy">Copy email</button><button class="btn" data-act="q-pdf">Quote PDF</button><button class="btn pri" data-act="q-save">Save</button></div></div>`;
 }
 function showNewCus(){$('#newcus').innerHTML=`<div class="box" style="margin-top:12px"><div class="grid g4"><label>Name<input id="nc-name"></label><label>Phone<input id="nc-phone" inputmode="tel"></label><label>Email<input id="nc-email" inputmode="email"></label><label>Address<input id="nc-address"></label></div><div class="acts" style="margin-top:10px"><button class="btn pri" data-act="q-cussave">Add customer</button></div></div>`;$('#nc-name').focus()}
-async function saveNewCus(){const c={id:uid('c'),name:val('nc-name'),company:'',phone:val('nc-phone'),email:val('nc-email'),address:val('nc-address'),notes:''};if(!c.name){toast('Add a name');return}if(!(await put('cus',c,true)))return;if(M.kind==='visit'){M.v.cusId=c.id;if(!M.v.address)M.v.address=c.address;M.dirty=true;showModal(visitHtml());touch()}else{M.q.cusId=c.id;M.dirty=true;showModal(quoteHtml())}}
+async function saveNewCus(){const c={id:uid('c'),name:val('nc-name'),company:'',phone:val('nc-phone'),email:val('nc-email'),address:val('nc-address'),notes:''};if(!c.name){toast('Add a name');return}if(!(await put('cus',c,true)))return;if(M.kind==='visit'){M.v.cusId=c.id;if(!M.v.address)M.v.address=c.address;M.dirty=true;showModal(visitHtml());touch()}else{M.q.cusId=c.id;M.dirty=true;showModal(quoteHtml());updLinePrices()}}
 async function saveQuote(quiet){
   const q=M.q;if(!q.cusId){toast('Choose a customer first');return false}
   if(!q.no){let n=await nextNo('quote');if(n==null)return false;const pre='VPB-'+initials(CUS(q.cusId))+'-';while(S.quo.some(x=>x.no&&x.no.endsWith('-'+n)))n=await nextNo('quote');q.no=pre+n}
@@ -502,11 +519,11 @@ async function delQuote(){const q=M.q,o=linkedOrder(q);
   const v=S.vis.find(x=>x.quoteId===q.id||(q.visitId&&x.id===q.visitId));
   if(!(await ask(`Delete quote ${q.no||''}?${v?' Its site visit goes back to Measured.':''}${paidQ(q)?' Warning: it carries '+money(paidQ(q))+' in payments from its old order, and they will be deleted too.':''}`,'Delete')))return;
   hideModal();if(!(await del('quo',q.id)))return;if(v&&(v.quoteId===q.id||v.status==='Quoted'))await put('vis',{...clone(v),quoteId:'',status:'Open'},true)}
-function snapLines(t){return t.L.map(l=>({room:l.room,label:l.label,pdfLabel:l.pdfLabel,code:l.it?l.it.code||'':'',style:l.it?l.it.style||'':'',size:l.it?l.it.size||'':'',collection:l.it?l.it.collection||'':'',colour:l.it?l.it.colour||'':'',type:l.type,w:l.w,h:l.h,qty:l.qty,mount:l.mount,side:l.side,spec:l.spec,opts:optNames(l),sel:Object.fromEntries(GROUPS.map(g=>[g,(l.opts||[]).map(id=>S.opt.find(o=>o.id===id)).filter(o=>o&&o.group===g).map(o=>o.name).join(', ')])),area:Math.round(l.area*1e4)/1e4,rate:l.rate,usd:l.usd==null?null:r2(l.usd)}))}
+function snapLines(t){return t.L.map(l=>({room:l.room,label:l.label,pdfLabel:l.pdfLabel,code:l.it?l.it.code||'':'',style:l.it?l.it.style||'':'',size:l.it?l.it.size||'':'',collection:l.it?l.it.collection||'':'',colour:l.it?l.it.colour||'':'',type:l.type,w:l.w,h:l.h,qty:l.qty,mount:l.mount,side:l.side,spec:l.spec,opts:optNames(l),sel:Object.fromEntries(GROUPS.map(g=>[g,(l.opts||[]).map(id=>S.opt.find(o=>o.id===id)).filter(o=>o&&o.group===g).map(o=>o.name).join(', ')])),area:Math.round(l.area*1e4)/1e4,rate:l.rate,usd:l.usd==null?null:r2(l.usd),amt:l.amt,reg:l.reg}))}
 async function acceptQuote(){
   {const ex=linkedOrder(M.q);if(ex){openOrder(ex.id);toast(M.q.no+' already has order '+ex.no);return}}
   if(!(await saveQuote(true)))return;const q=M.q;
-  const t=totals(q),{L,...tt}=t,d=today();
+  const t=totals(q),{L,totalSet,byLine,...tt}=t,d=today();
   if(!(await ask(`Customer accepted ${q.no} for ${money(t.total)}? This starts an order you can track.`,'Start order')))return;
   const o={id:uid('o'),no:q.no,quoteId:q.id,cusId:q.cusId,created:d,quoteDate:q.date,status:'Confirmed',history:[{s:'Confirmed',d,n:'Customer accepted quote '+q.no}],lines:snapLines(t),t:tt,payments:[],invoiceNo:'',invoiceDate:'',sup:{name:S.st.supplier||'',ref:'',costCad:'',freightCad:tt.freightUsd?String(r2(tt.freightUsd*tt.fx)):'',method:'Sea',tracking:'',eta:''},notes:q.notes||'',internal:q.internal||''};
   if(q.carry){const c=q.carry;Object.assign(o,{created:c.created||o.created,payments:c.payments||[],invoiceNo:c.invoiceNo||'',invoiceDate:c.invoiceDate||'',history:[...(c.history||[]),{s:'Confirmed',d,n:'Customer accepted '+q.no+' again'}]});if(c.sup&&Object.values(c.sup).some(Boolean))o.sup={...o.sup,...c.sup};if(c.notes&&!o.notes)o.notes=c.notes;delete q.carry}
@@ -598,24 +615,24 @@ async function visitQuote(){
   const wins=v.windows;
   if(!(await saveVisit(true)))return;const st=S.st;
   const q={id:uid('q'),no:'',cusId:v.cusId,date:today(),valid:addDays(today(),+st.validDays||30),status:'Draft',lines:wins.map(w=>{const u=winUse(w,v.unit);return{lid:uid('l'),room:w.room,type:pType(w),coll:pColl(w),itemId:w.itemId||'',w:u.w||'',h:u.h||'',unit:v.unit,qty:1,mount:w.mount,side:w.side,opts:[...(w.opts||[])],spec:'',rate:'',custom:w.custom||''}}),freightUsd:'',mode:st.defMode,profit:st.defProfit,markup:st.defMarkup,fixed:'',discount:st.defDiscount,install:'included',installAmt:'',notes:'',internal:`From site visit on ${fd(v.date)}${v.address?' at '+v.address:''}.`,visitId:v.id,isNew:true};
-  M={kind:'quote',q,dirty:true};const ok=await saveQuote(true);showModal(quoteHtml());toast(ok?`Quote ${q.no} saved. It's under In quote on Orders.`:'Quote drafted. Tap Save to keep it.');
+  M={kind:'quote',q,dirty:true};const ok=await saveQuote(true);showModal(quoteHtml());updLinePrices();toast(ok?`Quote ${q.no} saved. It's under In quote on Orders.`:'Quote drafted. Tap Save to keep it.');
 }
 
 /* ---------- required fields ---------- */
 function visIssues(v){const out=[];if(!v.cusId)out.push({f:'cus',t:'Customer'});const W=v.windows||[];if(!W.length)out.push({t:'At least one window'});
   W.forEach((w,i)=>{const u=winUse(w,v.unit),m=[],other=pColl(w)==='__other';if(!String(w.room||'').trim())m.push('room name');if(!u.w)m.push('width');if(!u.h)m.push('height');if(!w.mount)m.push('mount');if(!pType(w))m.push('blind type');else if(other?!String(w.custom||'').trim():!w.itemId)m.push(other?'fabric and colour':pColl(w)?'colour':'fabric and colour');if(m.length)out.push({i,m,t:`Window ${i+1}${w.room?' ('+w.room+')':''}: ${m.join(', ')}`})});return out}
 function quoteIssues(q){const out=[];if(!q.cusId)out.push({f:'cus',t:'Customer'});const L=q.lines||[];if(!L.length)out.push({t:'At least one window'});
-  L.forEach((l,i)=>{const c=calcLine(l),m=[],other=pColl(l)==='__other';if(!String(l.room||'').trim())m.push('room name');if(!c.w)m.push('width');if(!c.h)m.push('height');if(!l.mount)m.push('mount');if(!pType(l)&&!other)m.push('blind type');else if(other?!String(l.custom||'').trim():!l.itemId)m.push(other?'fabric and colour':pColl(l)?'colour':'fabric and colour');else if(q.mode!=='fixed'&&c.rate==null)m.push('price (CAD/m²)');if(m.length)out.push({i,m,t:`Window ${i+1}${l.room?' ('+l.room+')':''}: ${m.join(', ')}`})});
+  L.forEach((l,i)=>{const c=calcLine(l),m=[],other=pColl(l)==='__other';if(!String(l.room||'').trim())m.push('room name');if(!c.w)m.push('width');if(!c.h)m.push('height');if(!l.mount)m.push('mount');if(!pType(l)&&!other)m.push('blind type');else if(other?!String(l.custom||'').trim():!l.itemId)m.push(other?'fabric and colour':pColl(l)?'colour':'fabric and colour');else if(!['fixed','lines'].includes(q.mode)&&c.rate==null)m.push('price (CAD/m²)');if(q.mode==='lines'&&!(num(l.price)>0))m.push('final price');if(m.length)out.push({i,m,t:`Window ${i+1}${l.room?' ('+l.room+')':''}: ${m.join(', ')}`})});
   const pm=[],mv=num(q[q.mode]);if(num(q.freightCad)==null&&num(q.freightUsd)==null)pm.push('freight (0 if none)');
-  if(mv==null||(q.mode==='fixed'&&mv<=0))pm.push(q.mode==='fixed'?'price before GST':q.mode==='profit'?'target profit':'markup %');
-  if(num(q.discount)==null)pm.push('discount (0 if none)');if(q.install==='extra'&&!(num(q.installAmt)>0))pm.push('installation charge');
+  if(q.mode!=='lines'&&(mv==null||(q.mode==='fixed'&&mv<=0)))pm.push(q.mode==='fixed'?'price before GST':q.mode==='profit'?'target profit':'markup %');
+  if(num(q.discount)==null)pm.push('discount (0 if none)');if(q.install==='extra'&&!(num(q.installAmt)>0))pm.push('installation charge');if(num(q.totalIncl)!=null&&!totals(q).totalSet)pm.push('final total (too low)');
   if(pm.length)out.push({f:'pricing',m:pm,t:'Pricing: '+pm.join(', ')});
   if(!out.length&&!(totals(q).total>0))out.push({f:'price',t:'The total is $0. Set the price under Pricing.'});return out}
-const FSEL={'room name':'.room',mount:'[data-w=mount],[data-l=mount]','blind type':'[data-p=type]',colour:'[data-p=itemId]','fabric and colour':'[data-p=coll],[data-p=custom],[data-p=itemId]','price (CAD/m²)':'[data-l=rateCad]'};
+const FSEL={'room name':'.room',mount:'[data-w=mount],[data-l=mount]','blind type':'[data-p=type]',colour:'[data-p=itemId]','fabric and colour':'[data-p=coll],[data-p=custom],[data-p=itemId]','price (CAD/m²)':'[data-l=rateCad]','final price':'[data-l=price]'};
 function markIssues(list,kind){const sh=$('#sheet');if(!sh)return;sh.querySelectorAll('.miss').forEach(e=>e.classList.remove('miss'));
   list.forEach(x=>{if(x.f==='cus'){const e=sh.querySelector(kind==='v'?'[data-v=cusId]':'[data-q=cusId]');if(e)(e.closest('label')||e).classList.add('miss');return}
     if(x.f==='price'){const e=sh.querySelector('#modeVal');if(e)e.classList.add('miss');return}
-    if(x.f==='pricing'){const P={'freight (0 if none)':'[data-q=freightCad]','discount (0 if none)':'[data-q=discount]','installation charge':'[data-q=installAmt]'};x.m.forEach(f=>{const e=P[f]?sh.querySelector(P[f]):sh.querySelector('#modeVal');if(e)(e.closest('label')||e).classList.add('miss')});return}
+    if(x.f==='pricing'){const P={'final total (too low)':'[data-q=totalIncl]','freight (0 if none)':'[data-q=freightCad]','discount (0 if none)':'[data-q=discount]','installation charge':'[data-q=installAmt]'};x.m.forEach(f=>{const e=P[f]?sh.querySelector(P[f]):sh.querySelector('#modeVal');if(e)(e.closest('label')||e).classList.add('miss')});return}
     if(x.i==null)return;const card=sh.querySelector(`${kind==='v'?'#wins':'#lines'} .line[data-i="${x.i}"]`);if(!card)return;
     x.m.forEach(f=>{const els=f==='width'?[kind==='v'?card.querySelector('[data-wr="0"]')?.closest('.reads'):card.querySelector('[data-l=w]')]:f==='height'?[kind==='v'?card.querySelector('[data-hr="0"]')?.closest('.reads'):card.querySelector('[data-l=h]')]:[...card.querySelectorAll(FSEL[f]||'_')];
       els.filter(Boolean).forEach(e=>(e.tagName==='DIV'||e.classList.contains('room')?e:(e.closest('label')||e)).classList.add('miss'))})})}
@@ -714,12 +731,12 @@ function buildPdf(kind,D){
 function rowsOf(lines){return lines.map(l=>({room:l.room,product:[l.pdfLabel||l.label,optNames(l).join(', '),l.spec].filter(Boolean).join('. '),size:l.w&&l.h?`${inch(l.w)} x ${inch(l.h)}`:'',qty:l.qty}))}
 async function quotePdf(){
   const q=M.q;if(!q.cusId){toast('Choose a customer first');return}const t=totals(q),c=CUS(q.cusId)||{};
-  const blob=buildPdf('quote',{meta:[['Quote #',q.no||'Draft'],['Date',fd(q.date)],['Valid until',fd(q.valid)]],c,rows:rowsOf(t.L),prices:linePrices(t.L,t.regular),t,notes:q.notes,terms:S.st.terms});
+  const blob=buildPdf('quote',{meta:[['Quote #',q.no||'Draft'],['Date',fd(q.date)],['Valid until',fd(q.valid)]],c,rows:rowsOf(t.L),prices:t.L.every(l=>l.reg!=null)?t.L.map(l=>l.reg):null,t,notes:q.notes,terms:S.st.terms});
   if(blob)await saveFile(`${S.st.company} - Quote ${q.no||'draft'} - ${c.name||''}.pdf`,blob);
 }
 async function orderPdf(kind){
   const o=curO(),c=CUS(o.cusId)||{},qt=S.quo.find(q=>q.id===o.quoteId);
-  const D={c,rows:rowsOf(o.lines),prices:linePrices(o.lines,o.t.regular),t:o.t,notes:o.notes};
+  const D={c,rows:rowsOf(o.lines),prices:o.lines.length&&o.lines.every(l=>l.reg!=null)?o.lines.map(l=>l.reg):linePrices(o.lines,o.t.regular),t:o.t,notes:o.notes};
   if(kind==='invoice'){Object.assign(D,{meta:[['Invoice #',o.invoiceNo],['Date',fd(o.invoiceDate)],['Order',o.no]],pays:o.payments||[],balance:bal(o),terms:S.st.invTerms})}
   else Object.assign(D,{meta:[['Quote #',o.no],['Date',fd(qt?qt.date:o.quoteDate||o.created)],['Valid until',fd(qt?qt.valid:'')]],terms:S.st.terms});
   const blob=buildPdf(kind,D);if(blob)await saveFile(`${S.st.company} - ${kind==='invoice'?'Invoice '+o.invoiceNo:'Quote '+o.no} - ${c.name||''}.pdf`,blob);
@@ -762,13 +779,16 @@ document.addEventListener('input',e=>{
   if(id==='imp'){impPreview();return}
   if(M.kind==='visit'){visInput(el);return}
   if(M.kind!=='quote')return;const q=M.q;
-  if(el.dataset.q){const k=el.dataset.q;if(k==='status'&&el.value==='Accepted'&&!hasOrder(q)){el.value=q.status||'Draft';if(needQuote('start the order'))acceptQuote();return}if(k==='status'&&el.value==='Sent'&&quoteIssues(q).length){el.value=q.status||'Draft';needQuote('mark it as sent');return}q[k]=el.value;M.dirty=true;if(k==='freightCad')q.freightUsd='';
+  if(el.dataset.q){const k=el.dataset.q;if(k==='mode'&&el.value==='lines'&&q.mode!=='lines')freezeLines(q);if(k==='status'&&el.value==='Accepted'&&!hasOrder(q)){el.value=q.status||'Draft';if(needQuote('start the order'))acceptQuote();return}if(k==='status'&&el.value==='Sent'&&quoteIssues(q).length){el.value=q.status||'Draft';needQuote('mark it as sent');return}q[k]=el.value;M.dirty=true;if(k==='freightCad')q.freightUsd='';
     if(k==='mode')$('#modeVal').outerHTML=modeVal(q);
     if(k==='install'){const ia=$('[data-q=installAmt]');ia.disabled=el.value!=='extra'}
     if(k==='cusId'||k==='date'){if(k==='date'&&q.isNew)q.valid=addDays(el.value||today(),+S.st.validDays||30),$('[data-q=valid]').value=q.valid}
     updSum();return}
   const line=el.closest('.line');if(!line)return;const i=+line.dataset.i,l=q.lines[i];M.dirty=true;
   const pr=pickInput(l,el);if(pr!==null){if(pr)line.outerHTML=lineHtml(l,i);else $('#lc'+i).innerHTML=lineCalcText(l);updSum();return}
+  if(el.dataset.l==='price'){if(q.mode!=='lines'){freezeLines(q);q.mode='lines';const ms=$('[data-q=mode]');if(ms)ms.value='lines';$('#modeVal').outerHTML=modeVal(q);toast('Pricing is now set per window')}
+    if(num(q.totalIncl)!=null){q.totalIncl='';const ti=$('[data-q=totalIncl]');if(ti)ti.value='';toast('Final total cleared: it is now the sum of the windows')}
+    l.price=el.value;updSum();return}
   if(el.dataset.l){l[el.dataset.l]=el.value;if(el.dataset.l==='rateCad')l.rate=''}
   $('#lc'+i).innerHTML=lineCalcText(l);updSum();
 });
