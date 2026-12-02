@@ -27,8 +27,8 @@ const TYPES=['Roller','Zebra','Honeycomb / cellular','Sheer','Roman','Butterfly'
 const UNITS={in:25.4,ft:304.8,cm:10,mm:1};
 const PAYM=['e-Transfer','Cash','Card','Cheque','Other'];
 const COLS={cat:'catalog',opt:'options',cus:'customers',quo:'quotes',ord:'orders',vis:'visits'};
-const S={st:{...DEF},cat:[],opt:[],cus:[],quo:[],ord:[],vis:[]};
-const U={catN:150,catQ:'',catT:'All',qF:'Open',qQ:'',oF:'Active',cQ:''};
+const S={st:{...DEF},cat:[],opt:[],cus:[],quo:[],ord:[],vis:[],exp:[]};
+const U={mP:'tm',mF:'All',mQ:'',mN:100,catN:150,catQ:'',catT:'All',qF:'Open',qQ:'',oF:'Active',cQ:''};
 let M={kind:null},view='home';
 
 const I=p=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -38,6 +38,7 @@ const VIEWS=[['home','Home','Home',I('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1
 ['quotes','Quotes','Quotes',I('<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>')],
 ['orders','Orders','Orders',I('<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="m3 7.5 9 4.5 9-4.5M12 12v9"/>')],
 ['customers','Customers','People',I('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.4 3.5 5.2"/>')],
+['money','Money','Money',I('<rect x="2.5" y="6" width="19" height="13" rx="2"/><path d="M2.5 10h19M6 15h4"/><path d="M6 6V4.5h12V6"/>')],
 ['setup','Setup','Setup',I('<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>')]];
 
 /* ---------- lookups & maths ---------- */
@@ -90,7 +91,7 @@ const qStatus=q=>hasOrder(q)?'Accepted':q.status==='Accepted'?'Sent':((q.status=
 const paidOf=o=>r2((o.payments||[]).reduce((s,p)=>s+(+p.amount||0),0));
 const bal=o=>!o.t||o.status==='Cancelled'?0:r2(o.t.total-paidOf(o));
 function supCad(o){const s=o.sup||{},x=(o.t&&o.t.fx)||fx(),g=(c,u)=>num(s[c])!=null?num(s[c]):num(s[u])!=null?r2(num(s[u])*x):null;return{c:g('costCad','costUsd'),f:g('freightCad','freightUsd')}}
-function profitOf(o){if(!o.t)return{v:0,actual:false};const{c,f}=supCad(o);if(c!=null)return{v:r2(o.t.sub-c-(f||0)),actual:true,noFr:f==null};return{v:o.t.profit,actual:false}}
+function profitOf(o){if(!o.t)return{v:0,actual:false};const{c,f}=supCad(o),x=S.exp?jobX(o):0;if(c!=null)return{v:r2(o.t.sub-c-(f||0)-x),actual:true,noFr:f==null,x};return{v:r2(o.t.profit-x),actual:false,x}}
 const pill=s=>`<span class="pill ${s==='Accepted'||s==='Closed'||s==='Quoted'?'ok':s==='Declined'||s==='Expired'||s==='Cancelled'?'bad':s==='Draft'?'':'out'}">${esc(s)}</span>`;
 
 /* ---------- data layer ---------- */
@@ -101,7 +102,7 @@ function upsert(k,o){const a=S[k],i=a.findIndex(x=>x.id===o.id);if(i<0)a.push(cl
 const SB_URL='https://ztmnreynxiglsnzfrsbc.supabase.co',SB_KEY='sb_publishable_TcgvfT37R1Ut607g5UeIWg_00_Z9tzm';
 const ENV=document.documentElement.dataset.env==='dev'?'dev':'live',DB=n=>(ENV==='dev'?'dev_':'')+n;
 if(ENV==='dev'){document.body.classList.add('env-dev');if(!/^DEV/.test(document.title))document.title='DEV · '+document.title}
-const TB={cat:DB('ops_catalog'),opt:DB('ops_options'),cus:DB('ops_customers'),quo:DB('ops_quotes'),ord:DB('ops_orders'),vis:DB('ops_visits')},KB=Object.fromEntries(Object.entries(TB).map(([k,v])=>[v,k]));
+const TB={cat:DB('ops_catalog'),opt:DB('ops_options'),cus:DB('ops_customers'),quo:DB('ops_quotes'),ord:DB('ops_orders'),vis:DB('ops_visits'),exp:DB('ops_expenses')},KB=Object.fromEntries(Object.entries(TB).map(([k,v])=>[v,k]));
 let sb=null,ME=null,live=null;S.cnt={quote:DEF.nextQuote,invoice:DEF.nextInvoice};
 const isAdmin=()=>ME&&ME.role==='admin';
 const dbErr=e=>toast(e&&(e.code==='42501'||/row-level security|permission/i.test(e.message||''))?'Your account is not allowed to change this.':'Could not save: '+((e&&e.message)||'check your connection'));
@@ -171,13 +172,13 @@ async function copyText(t){try{await navigator.clipboard.writeText(t);toast('Cop
 
 /* ---------- views ---------- */
 function render(){
-  const VV=VIEWS.filter(v=>isAdmin()||v[0]!=='quotes'),BV=VV.filter(v=>v[0]!=='setup');$('#bnav').style.gridTemplateColumns=`repeat(${BV.length},minmax(0,1fr))`;
+  const VV=VIEWS.filter(v=>isAdmin()||!['quotes','money'].includes(v[0])),BV=VV.filter(v=>v[0]!=='setup');$('#bnav').style.gridTemplateColumns=`repeat(${BV.length},minmax(0,1fr))`;
   const nav=VV.map(([k,l,s,i])=>`<a href="#${k}" class="${view===k?'on':''}" ${view===k?'aria-current="page"':''}>${i}<span class="l">${l}</span><span class="s">${s}</span></a>`).join('');
   $('#nav').innerHTML=nav;$('#bnav').innerHTML=BV.map(([k,l,s,i])=>`<a href="#${k}" class="${view===k?'on':''}" ${view===k?'aria-current="page"':''}>${i}<span class="s">${s}</span></a>`).join('');$('#gear').innerHTML=VIEWS[VIEWS.length-1][3];
-  $('#main').innerHTML=({home:vHome,measure:vMeasure,catalog:vCatalog,quotes:vQuotes,orders:vOrders,customers:vCustomers,setup:vSetup})[view]();
+  $('#main').innerHTML=({home:vHome,measure:vMeasure,catalog:vCatalog,quotes:vQuotes,orders:vOrders,customers:vCustomers,money:vMoney,setup:vSetup})[view]();$('#bnav').classList.toggle('n7',BV.length>6);
   if(view==='setup'&&isAdmin())loadTeam();
 }
-function route(){const h=location.hash.slice(1);view=VIEWS.some(v=>v[0]===h)&&(isAdmin()||h!=='quotes')?h:'home';render();scrollTo(0,0)}
+function route(){const h=location.hash.slice(1);view=VIEWS.some(v=>v[0]===h)&&(isAdmin()||!['quotes','money'].includes(h))?h:'home';render();scrollTo(0,0)}
 
 function vHomeOp(){
   const t=today(),act=S.ord.filter(o=>!['Closed','Cancelled'].includes(o.status)),meas=measured();
@@ -674,7 +675,8 @@ function orderHtml(o){
   <div class="two"><div><h3>Payments</h3>${(o.payments||[]).length?`<table><tbody>${o.payments.map((p,j)=>`<tr><td class="nw">${fd(p.date)}</td><td>${esc(p.method)}${p.note?'<br><span class="muted">'+esc(p.note)+'</span>':''}</td><td class="num">${money(+p.amount)}</td><td class="num"><button class="btn sm ghost" data-act="o-paydel" data-id="${j}" aria-label="Remove payment">×</button></td></tr>`).join('')}</tbody></table>`:'<p class="muted">No payments yet.</p>'}
   <div class="grid g3 box" style="margin-top:12px"><label>Amount ($)<input id="pa-amt" inputmode="decimal" placeholder="${b>0?b.toFixed(2):''}"></label><label>Date<input id="pa-date" type="date" value="${today()}"></label><label>Method<select id="pa-m">${PAYM.map(m=>`<option>${m}</option>`).join('')}</select></label><label class="span2">Note<input id="pa-note" placeholder="Advance, balance…"></label><button class="btn pri" style="align-self:end" data-act="o-pay">Add payment</button></div></div>
   <div><h3>Invoice</h3>${o.invoiceNo?`<p>Invoice <b>#${esc(o.invoiceNo)}</b> issued ${fd(o.invoiceDate)}.</p><div class="acts" style="margin-top:10px"><button class="btn pri" data-act="o-invpdf">Invoice PDF</button></div>`:`<p class="muted">Next invoice number is #${esc(S.cnt.invoice)}.</p><div class="acts" style="margin-top:10px"><button class="btn pri" data-act="o-inv">Create invoice</button></div>`}
-  <h3>Supplier</h3><div class="grid g3">${f('name','Supplier')}${f('ref','PI / order number')}${f('costCad','Blinds cost (CAD)',`inputmode="decimal" placeholder="Hande US$ × ${fx().toFixed(2)}"`)}${f('freightCad','Freight (CAD)','inputmode="decimal" placeholder="Not entered"')}<label>Shipping<select id="su-method">${['Sea','Express','Air','Truck','Pickup'].map(m=>`<option ${m===s.method?'selected':''}>${m}</option>`).join('')}</select></label>${f('eta','ETA','type="date"')}<label class="span2">Tracking number${`<input id="su-tracking" value="${esc(s.tracking)}">`}</label><button class="btn" style="align-self:end" data-act="o-sup">Save supplier details</button></div></div></div>
+  <h3>Supplier</h3><div class="grid g3">${f('name','Supplier')}${f('ref','PI / order number')}${f('costCad','Blinds cost (CAD)',`inputmode="decimal" placeholder="Hande US$ × ${fx().toFixed(2)}"`)}${f('freightCad','Freight (CAD)','inputmode="decimal" placeholder="Not entered"')}<label>Shipping<select id="su-method">${['Sea','Express','Air','Truck','Pickup'].map(m=>`<option ${m===s.method?'selected':''}>${m}</option>`).join('')}</select></label>${f('eta','ETA','type="date"')}<label class="span2">Tracking number${`<input id="su-tracking" value="${esc(s.tracking)}">`}</label>${f('costPaid','Blinds cost paid on','type="date"')}${f('freightPaid','Freight paid on','type="date"')}<button class="btn" style="align-self:end" data-act="o-sup">Save supplier details</button></div>
+  <h3>Other costs for this job</h3>${jobExp(o).length?`<table><tbody>${jobExp(o).map(e=>`<tr data-act="x-open" data-id="${esc(e.id)}" tabindex="0"><td class="nw">${fd(e.date)}</td><td>${esc(e.vendor)}<br><span class="muted">${esc(e.cat)}${e.desc?' · '+esc(e.desc):''}</span></td><td class="num">${money(num(e.amount))}</td></tr>`).join('')}</tbody></table><p class="muted" style="font-size:13px">${money(jobX(o))} before GST comes off this order's profit.</p>`:'<p class="muted">None. Add things like a handyman or extra parts here so the profit is right.</p>'}<button class="btn sm" data-act="x-new" data-id="${esc(o.id)}">Add a cost for this job</button></div></div>
   <h3>Blinds on this order</h3><table class="stack"><thead><tr><th>Room</th><th>Product</th><th>Production size</th><th>Mount / control</th><th class="num">Qty</th></tr></thead><tbody>${o.lines.map(l=>`<tr><td><b>${esc(l.room||'—')}</b></td><td>${esc(l.label)}${l.spec?'<br><span class="muted">'+esc(l.spec)+'</span>':''}${(l.opts||[]).length?'<br><span class="muted">'+esc(l.opts.join(', '))+'</span>':''}</td><td class="nw">${l.w&&l.h?`${l.w} × ${l.h} mm<br><span class="muted">${inch(l.w)} × ${inch(l.h)}</span>`:'<span class="warn">Size to confirm</span>'}</td><td>${esc([mountLabel(l.mount),l.side==='Motor'?'Motorized':l.side?'Chain '+l.side:''].filter(Boolean).join(' · '))}</td><td class="num">${esc(l.qty)}</td></tr>`).join('')}</tbody></table>
   ${o.internal?`<h3>Internal notes</h3><p class="muted" style="white-space:pre-wrap">${esc(o.internal)}</p>`:''}<p style="margin-top:28px">${cx?(isAdmin()?'<button class="btn ghost danger" data-act="o-del">Delete this order</button>':''):'<button class="btn ghost danger" data-act="o-cancel">Cancel this order</button>'}</p></div>
   <div class="mf"><span class="muted">${esc(plural(o.lines.reduce((s,l)=>s+(+l.qty||1),0),'blind'))}</span><div class="acts"><button class="btn" data-act="o-csv">Supplier order sheet</button><button class="btn" data-act="o-qpdf">Quote PDF</button>${o.quoteId&&S.quo.some(q=>q.id===o.quoteId)?`<button class="btn" data-act="q-open" data-id="${esc(o.quoteId)}">Open quote</button>`:''}</div></div>`;
@@ -693,7 +695,7 @@ async function toQuote(){const o=curO();if(!o)return;const q=S.quo.find(x=>x.id=
 const lastOpen=o=>{const h=(o.history||[]).filter(x=>x.s!=='Cancelled').pop();return h&&OST.includes(h.s)?h.s:'Confirmed'};
 async function addPay(){const a=num(val('pa-amt'));if(!a||a<0){toast('Enter an amount above $0');return}const o=curO(),b0=bal(o);if(a>b0+0.004&&!(await ask(`${money(a)} is more than the ${money(b0)} balance. Record it anyway?`,'Record payment')))return;o.payments=[...(o.payments||[]),{date:val('pa-date')||today(),amount:r2(a),method:val('pa-m'),note:val('pa-note')}];const ok=await put('ord',o,true);openOrder(o.id);render();if(ok)toast('Payment added')}
 async function delPay(j){if(!(await ask('Remove this payment?','Remove')))return;const o=curO();o.payments.splice(j,1);await put('ord',o,true);openOrder(o.id);render()}
-async function saveSup(){const o=curO();o.sup={...(o.sup||{})};for(const k of['name','ref','costCad','freightCad','method','tracking','eta'])o.sup[k]=val('su-'+k);delete o.sup.costUsd;delete o.sup.freightUsd;const ok=await put('ord',o,true);openOrder(o.id);render();if(ok)toast('Supplier details saved')}
+async function saveSup(){const o=curO();o.sup={...(o.sup||{})};for(const k of['name','ref','costCad','freightCad','method','tracking','eta','costPaid','freightPaid'])o.sup[k]=val('su-'+k);delete o.sup.costUsd;delete o.sup.freightUsd;const ok=await put('ord',o,true);openOrder(o.id);render();if(ok)toast('Supplier details saved')}
 async function makeInvoice(){let n=await nextNo('invoice');if(n==null)return;while(S.ord.some(x=>String(x.invoiceNo)===String(n)))n=await nextNo('invoice');const o=curO();o.invoiceNo=String(n);o.invoiceDate=today();const ok=await put('ord',o,true);openOrder(o.id);if(ok)toast('Invoice #'+n+' created')}
 async function cancelOrder(){if(!(await ask('Cancel order '+curO().no+'? You can still see it under Cancelled.','Cancel order')))return;await setStatus('Cancelled')}
 async function delOrder(){if(!(await ask('Delete this order for good? Its quote goes back to Declined.','Delete')))return;const id=M.id,od=S.ord.find(x=>x.id===id)||{},q=S.quo.find(x=>x.orderId===id||x.id===od.quoteId);hideModal();if(!(await del('ord',id)))return;if(q)await put('quo',{...clone(q),orderId:'',status:'Declined'},true)}
@@ -753,9 +755,114 @@ async function orderPdf(kind){
 async function saveSetup(){const p={};document.querySelectorAll('[data-st]').forEach(e=>{const k=e.dataset.st,n=['fx','gst','validDays','insideDeduct','minArea','defDiscount','defProfit','defMarkup','expRate','seaRate','expOver','seaOver','expFx','seaFx','overLen','volDiv'].includes(k);p[k]=n?(num(e.value)??DEF[k]):e.value.trim()});const cv={quote:parseInt(val('cn-quote')),invoice:parseInt(val('cn-invoice'))};await putSettings(p);
   for(const k of['quote','invoice']){const v=cv[k];if(v&&v!==S.cnt[k]){const{error}=await sb.from(DB('ops_counters')).update({value:v}).eq('kind',k);if(error){dbErr(error);return}S.cnt[k]=v}}toast('Setup saved')}
 async function savePw(){const p=val('pw1');if(p.length<8){toast('Use at least 8 characters');return}const{error}=await sb.auth.updateUser({password:p});toast(error?error.message:'Password changed');if(!error)$('#pw1').value=''}
-function backup(){saveFile(`Vision Printed Blinds backup ${today()}.json`,JSON.stringify({settings:S.st,counters:S.cnt,visits:S.vis,catalog:S.cat,options:S.opt,customers:S.cus,quotes:S.quo,orders:S.ord},null,1))}
+function backup(){saveFile(`Vision Printed Blinds backup ${today()}.json`,JSON.stringify({settings:S.st,counters:S.cnt,visits:S.vis,catalog:S.cat,options:S.opt,customers:S.cus,quotes:S.quo,orders:S.ord,expenses:S.exp},null,1))}
+
+/* ---------- money (admin only) ---------- */
+const EXPCAT=['Blinds & materials','Shipping & freight','Import GST & duties','Contractors & handyman','Tools & equipment','Advertising & marketing','Vehicle & fuel','Software & subscriptions','Phone & internet','Office & supplies','Samples & display','Bank & payment fees','Insurance','Accounting & legal','Customer refunds','Other'];
+const EXPM=['Card','e-Transfer','Cash','Cheque','Bank transfer','Other'];
+const RQM='<span class="rq" aria-hidden="true">*</span>';
+const gstIn=a=>{const g=+S.st.gst||0;return r2(a-a/(1+g/100))};
+const jobExp=o=>S.exp.filter(e=>e.orderId===o.id);
+const jobX=o=>r2(jobExp(o).reduce((s,e)=>s+(num(e.amount)||0)-(num(e.gst)||0),0));
+function ledger(){
+  const L=[],oname=o=>`${o.no} · ${cname(o.cusId)||'No customer'}`;
+  S.ord.forEach(o=>{
+    (o.payments||[]).forEach((p,j)=>{const a=+p.amount||0;L.push({k:'p'+o.id+'_'+j,date:p.date||'',dir:'in',amt:a,gst:gstIn(a),cat:'Sales',who:cname(o.cusId)||'No customer',what:`Payment · ${o.no}${p.method?' · '+p.method:''}${p.note?' · '+p.note:''}`,act:'o-open',ref:o.id})});
+    const s=o.sup||{},{c,f}=supCad(o);
+    if(c&&s.costPaid)L.push({k:'c'+o.id,date:s.costPaid,dir:'out',amt:c,gst:0,cat:'Blinds & materials',who:s.name||S.st.supplier||'Supplier',what:`Blinds for ${oname(o)}${s.ref?' · PI '+s.ref:''}`,act:'o-open',ref:o.id});
+    if(f&&s.freightPaid)L.push({k:'f'+o.id,date:s.freightPaid,dir:'out',amt:f,gst:0,cat:'Shipping & freight',who:s.name||S.st.supplier||'Supplier',what:`Freight for ${oname(o)}`,act:'o-open',ref:o.id});
+  });
+  S.quo.forEach(q=>((q.carry||{}).payments||[]).forEach((p,j)=>{const a=+p.amount||0;L.push({k:'q'+q.id+'_'+j,date:p.date||'',dir:'in',amt:a,gst:gstIn(a),cat:'Sales',who:cname(q.cusId)||'No customer',what:`Payment · ${q.no} (waiting on the quote)${p.method?' · '+p.method:''}`,act:'q-open',ref:q.id})}));
+  S.exp.forEach(e=>{const o=e.orderId&&S.ord.find(x=>x.id===e.orderId);L.push({k:e.id,date:e.date||'',dir:'out',amt:num(e.amount)||0,gst:num(e.gst)||0,cat:e.cat||'Other',who:e.vendor||'—',what:(e.desc||'')+(o?(e.desc?' · ':'')+'for '+o.no:''),act:'x-open',ref:e.id,rcpt:!!e.receipt})});
+  return L.sort((a,b)=>a.date.localeCompare(b.date)||(a.dir===b.dir?0:a.dir==='in'?-1:1));
+}
+const MPER=[['tm','This month'],['lm','Last month'],['tq','This quarter'],['lq','Last quarter'],['ty','This year'],['ly','Last year'],['all','All time'],['c','Pick dates']];
+function mRange(){
+  const t=today(),y=+t.slice(0,4),m=+t.slice(5,7),q=Math.floor((m-1)/3),p2=n=>String(n).padStart(2,'0'),P=U.mP||'tm';
+  const last=(yy,mm)=>`${yy}-${p2(mm)}-${p2(new Date(yy,mm,0).getDate())}`,mon=(yy,mm)=>{if(mm<1){yy--;mm+=12}return[`${yy}-${p2(mm)}-01`,last(yy,mm)]},qtr=(yy,qq)=>{if(qq<0){qq+=4;yy--}return[`${yy}-${p2(qq*3+1)}-01`,last(yy,qq*3+3)]};
+  if(P==='tm')return mon(y,m);if(P==='lm')return mon(y,m-1);if(P==='tq')return qtr(y,q);if(P==='lq')return qtr(y,q-1);
+  if(P==='ty')return[`${y}-01-01`,`${y}-12-31`];if(P==='ly')return[`${y-1}-01-01`,`${y-1}-12-31`];
+  if(P==='c')return[U.mA||'0000-01-01',U.mZ||'9999-12-31'];return['0000-01-01','9999-12-31'];
+}
+const mLabel=ym=>new Date(ym+'-15T12:00').toLocaleDateString('en-CA',{month:'short',year:'numeric'});
+function unpaidBills(){const B=[];S.ord.filter(o=>o.status!=='Cancelled').forEach(o=>{const s=o.sup||{},{c,f}=supCad(o);if(c&&!s.costPaid)B.push({o,k:'costPaid',amt:c,l:'Blinds'});if(f&&!s.freightPaid)B.push({o,k:'freightPaid',amt:f,l:'Freight'})});return B}
+function mRows(){
+  const[a,z]=mRange(),all=ledger(),R=all.filter(x=>x.date>=a&&x.date<=z),F=U.mF||'All',s=(U.mQ||'').toLowerCase();
+  let bal=r2(all.filter(x=>x.date<a).reduce((t,x)=>t+(x.dir==='in'?x.amt:-x.amt),0));R.forEach(x=>{bal=r2(bal+(x.dir==='in'?x.amt:-x.amt));x.bal=bal});
+  const V=R.filter(x=>(F==='All'||(F==='In')===(x.dir==='in'))&&(!s||[x.who,x.what,x.cat,x.date].join(' ').toLowerCase().includes(s))).reverse(),N=U.mN||100;
+  if(!V.length)return`<div class="empty">${all.length?'Nothing in this period.':'No money in or out yet. Payments you record on orders show here, and so do expenses you add.'}</div>`;
+  return`<div class="ledger">${V.slice(0,N).map(x=>`<button class="lrow" data-act="${x.act}" data-id="${esc(x.ref)}"><span class="l"><b>${esc(x.who)}</b>${x.what?`<small>${esc(x.what)}</small>`:''}<small class="muted">${fd(x.date)} · ${esc(x.cat)}${x.gst?' · GST '+money(x.gst):''}${x.rcpt?' · receipt ✓':''}</small></span><span class="r"><b class="${x.dir==='in'?'pos':'neg'}">${x.dir==='in'?'+':'−'}${money(x.amt)}</b><small class="muted">bal ${money(x.bal)}</small></span></button>`).join('')}</div>${V.length>N?`<button class="btn" style="margin-top:12px" data-act="m-more">Show more (${V.length-N} left)</button>`:''}`;
+}
+function vMoney(){
+  const[a,z]=mRange(),R=ledger().filter(x=>x.date>=a&&x.date<=z),ins=R.filter(x=>x.dir==='in'),outs=R.filter(x=>x.dir==='out');
+  const sm=(A,k='amt')=>r2(A.reduce((t,x)=>t+x[k],0)),tin=sm(ins),tout=sm(outs),gC=sm(ins,'gst'),gP=sm(outs,'gst'),prof=r2((tin-gC)-(tout-gP));
+  const owed=S.ord.filter(o=>o.status!=='Cancelled'&&bal(o)>0.004),owedSum=r2(owed.reduce((t,o)=>t+bal(o),0)),B=unpaidBills();
+  const months={};R.forEach(x=>{const m=x.date.slice(0,7);(months[m]=months[m]||{i:0,o:0});months[m][x.dir==='in'?'i':'o']+=x.amt});
+  const MK=Object.keys(months).sort().reverse(),mx=Math.max(1,...MK.map(m=>Math.max(months[m].i,months[m].o)));
+  const cats={};outs.forEach(x=>{cats[x.cat]=(cats[x.cat]||0)+x.amt});const CK=Object.keys(cats).sort((p,q)=>cats[q]-cats[p]),cmx=Math.max(1,...CK.map(c=>cats[c]));
+  const per=`<div class="tools mper"><select id="mP" aria-label="Period">${MPER.map(([k,l])=>`<option value="${k}" ${k===(U.mP||'tm')?'selected':''}>${l}</option>`).join('')}</select>${(U.mP||'tm')==='c'?`<input type="date" id="mA" value="${esc(U.mA||'')}" aria-label="From"><input type="date" id="mZ" value="${esc(U.mZ||'')}" aria-label="To">`:''}<span class="muted">${a==='0000-01-01'&&z.startsWith('9999')?'Everything':(a==='0000-01-01'?'Up to':fd(a)+' –')+' '+(z.startsWith('9999')?'today':fd(z))}</span></div>`;
+  const bills=B.length?`<h3>Supplier bills to mark paid</h3><p class="muted" style="margin:0 0 8px">These costs are on orders but not counted as money out until you say when you paid them.</p><div class="box bills">${B.map(b=>`<div class="bill"><span><b>${esc(b.l)} · ${esc(b.o.no)}</b> <span class="muted">${esc(cname(b.o.cusId))}</span><br>${money(b.amt)}</span><input type="date" id="bp-${esc(b.o.id)}-${b.k}" value="${today()}" aria-label="Paid on"><button class="btn sm" data-act="m-billpaid" data-id="${esc(b.o.id)}|${b.k}">Mark paid</button></div>`).join('')}</div>`:'';
+  return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Money</h1><p class="sub">Money in from orders, money out for the business, and GST. Only you can see this page.</p></div><div class="acts"><button class="btn" data-act="m-csv">Export CSV</button><button class="btn pri" data-act="x-new">Add expense</button></div></div>
+  ${per}
+  <div class="kv mkv"><div><span>Money in</span><b class="pos">${money(tin)}</b></div><div><span>Money out</span><b class="neg">${money(tout)}</b></div><div><span>Cash left (in − out)</span><b>${money(r2(tin-tout))}</b></div><div><span>Profit before tax</span><b>${money(prof)}</b></div><div><span>GST collected</span><b>${money(gC)}</b></div><div><span>GST paid on expenses</span><b>${money(gP)}</b></div><div><span>GST to send CRA (estimate)</span><b class="${gC-gP>0?'warn':''}">${money(r2(gC-gP))}</b></div><div><span>Customers still owe</span><b class="${owedSum>0?'warn':''}">${money(owedSum)}</b></div></div>
+  <p class="muted" style="font-size:13px">Money counts on the day it was paid. Profit and GST are worked out from GST included in each amount; check with your accountant before filing.</p>
+  ${bills}
+  <div class="two"><div><h3>By month</h3>${MK.length?`<table class="mtab"><thead><tr><th>Month</th><th class="num">In</th><th class="num">Out</th><th class="num">Net</th></tr></thead><tbody>${MK.map(m=>{const v=months[m];return`<tr><td class="nw">${mLabel(m)}<div class="mbar"><i class="bi" style="width:${(v.i/mx*100).toFixed(1)}%"></i><i class="bo" style="width:${(v.o/mx*100).toFixed(1)}%"></i></div></td><td class="num">${money(r2(v.i))}</td><td class="num">${money(r2(v.o))}</td><td class="num ${v.i-v.o<0?'neg':''}">${money(r2(v.i-v.o))}</td></tr>`}).join('')}</tbody></table>`:'<p class="muted">Nothing yet.</p>'}</div>
+  <div><h3>Spending by category</h3>${CK.length?`<table class="mtab"><tbody>${CK.map(c=>`<tr><td>${esc(c)}<div class="mbar"><i class="bo" style="width:${(cats[c]/cmx*100).toFixed(1)}%"></i></div></td><td class="num">${money(r2(cats[c]))}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">No expenses in this period.</p>'}</div></div>
+  <div class="vh" style="margin-top:28px;align-items:center"><h3 style="margin:0">Credits and debits</h3><div class="chips">${['All','In','Out'].map(f=>`<button class="chip ${(U.mF||'All')===f?'on':''}" data-act="m-f" data-id="${f}">${f==='In'?'Money in':f==='Out'?'Money out':'All'}</button>`).join('')}</div></div>
+  <div class="tools"><input id="mQ" type="search" placeholder="Search who, what, category" value="${esc(U.mQ||'')}" aria-label="Search money"></div>
+  <div id="mList">${mRows()}</div>
+  </div></section>`;
+}
+function openExp(id,orderId){
+  const e=id?S.exp.find(x=>x.id===id):{date:today(),amount:'',gst:'',vendor:'',cat:'',desc:'',method:'Card',orderId:orderId||'',receipt:'',rName:'',note:''};if(!e)return;
+  M={kind:'exp',id:id||null,e:clone(e),file:null,dirty:false};showModal(expHtml(M.e));
+}
+function expHtml(e){
+  const ords=S.ord.slice().sort((a,b)=>(b.created||'').localeCompare(a.created||'')),vend=[...new Set(S.exp.map(x=>x.vendor).filter(Boolean))].sort();
+  return head(M.id?'Expense':'New expense',M.id?(e.vendor||'Money out'):'Money out',M.id?fd(e.date):'Anything you paid for the business: supplies, a handyman, ads, fuel…')+`<div class="mb"><div class="grid g3">
+  <label><span>Date paid${RQM}</span><input id="x-date" type="date" value="${esc(e.date)}"></label>
+  <label><span>Amount paid, incl. GST ($)${RQM}</span><input id="x-amount" inputmode="decimal" value="${esc(e.amount)}" placeholder="0.00"></label>
+  <label>GST paid ($)<span class="xg"><input id="x-gst" inputmode="decimal" value="${esc(e.gst)}" placeholder="0 if none"><button class="btn sm" type="button" data-act="x-gst5" title="Work out ${+S.st.gst||5}% GST included in the amount">${+S.st.gst||5}%</button></span></label>
+  <label><span>Paid to${RQM}</span><input id="x-vendor" list="x-vendors" value="${esc(e.vendor)}" placeholder="Home Depot, Raj (handyman)…" autocomplete="off"><datalist id="x-vendors">${vend.map(v=>`<option value="${esc(v)}">`).join('')}</datalist></label>
+  <label><span>Category${RQM}</span><select id="x-cat"><option value="">Choose…</option>${[...new Set([...EXPCAT,e.cat].filter(Boolean))].map(c=>`<option ${c===e.cat?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
+  <label>Paid with<select id="x-method">${[...new Set([...EXPM,e.method].filter(Boolean))].map(m=>`<option ${m===e.method?'selected':''}>${esc(m)}</option>`).join('')}</select></label>
+  <label class="span2">What for<input id="x-desc" value="${esc(e.desc)}" placeholder="e.g. Install help at Monica's, drill bits"></label>
+  <label>For an order (optional)<select id="x-order"><option value="">Not for one order</option>${ords.map(o=>`<option value="${esc(o.id)}" ${o.id===e.orderId?'selected':''}>${esc(o.no)} · ${esc(cname(o.cusId)||'No customer')}</option>`).join('')}</select></label>
+  <div class="full rcpt"><span class="lbl">Receipt (photo or PDF)</span><div id="x-rc">${rcptHtml(e)}</div></div>
+  <label class="full">Note<textarea id="x-note" rows="2">${esc(e.note)}</textarea></label></div>
+  <p class="muted" style="font-size:13px;margin-top:8px">Linking an expense to an order takes it off that order's profit. Keep receipts for 6 years; GST paid can only be claimed back with a receipt.</p></div>
+  <div class="mf"><span>${M.id?'<button class="btn danger ghost" data-act="x-del">Delete</button>':''}</span><div class="acts"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="x-save">Save expense</button></div></div>`;
+}
+function rcptHtml(e){
+  const f=M.file;
+  return`${e.receipt&&!f?`<div class="rrow"><button class="btn sm" data-act="x-rview">View receipt</button><span class="muted">${esc(e.rName||'Receipt')}</span><button class="btn sm ghost" data-act="x-rdel">Remove</button></div>`:''}${f?`<div class="rrow"><span>${esc(f.name)} · ${(f.size/1024).toFixed(0)} KB</span><span class="muted">uploads when you save</span><button class="btn sm ghost" data-act="x-rclear">Remove</button></div>`:''}<label class="btn sm rpick">${e.receipt||f?'Replace receipt':'Add receipt'}<input id="x-file" type="file" accept="image/*,application/pdf" hidden></label>`;
+}
+function expFromForm(){const e=M.e;for(const k of['date','amount','gst','vendor','cat','method','desc','note'])e[k]=val('x-'+k);e.orderId=val('x-order');return e}
+async function saveExp(){
+  const e=expFromForm(),a=num(e.amount),g=num(e.gst)||0,miss=[];
+  if(!e.date)miss.push('date');if(!a||a<=0)miss.push('amount above $0');if(!e.vendor)miss.push('who you paid');if(!e.cat)miss.push('category');
+  if(miss.length){toast('Add the '+miss.join(', '));return}
+  if(g<0||g>a){toast('GST must be between $0 and the amount');return}
+  e.amount=String(r2(a));e.gst=g?String(r2(g)):'';
+  const isNew=!M.id,o={...e,id:M.id||uid('x'),created:e.created||today()};
+  if(M.file){const up=await upReceipt(o.id,M.file);if(!up)return;const old=o.receipt;o.receipt=up;o.rName=M.file.name;if(old)sb.storage.from('ops-receipts').remove([old]).catch(()=>{})}
+  if(M.rDrop){sb.storage.from('ops-receipts').remove([M.rDrop]).catch(()=>{})}
+  hideModal();if(await put('exp',o))toast(isNew?'Expense added':'Expense saved');
+}
+async function upReceipt(id,f){
+  if(f.size>10485760){toast('That file is over 10 MB. Take a smaller photo.');return null}
+  const ext=(f.name.match(/\.([a-z0-9]{2,5})$/i)||[])[1]||'jpg',path=`${document.documentElement.dataset.env==='dev'?'dev':'live'}/${id}/${Date.now()}.${ext.toLowerCase()}`;
+  toast('Uploading receipt…');const{error}=await sb.storage.from('ops-receipts').upload(path,f,{contentType:f.type||undefined,upsert:false});
+  if(error){toast('Receipt upload failed: '+(error.message||'try again'));return null}return path;
+}
+async function viewReceipt(){const p=M.e&&M.e.receipt;if(!p)return;const w=window.open('','_blank');const{data,error}=await sb.storage.from('ops-receipts').createSignedUrl(p,600);if(error||!data){if(w)w.close();toast('Could not open the receipt');return}if(w)w.location=data.signedUrl;else location.href=data.signedUrl}
+async function delExp(){if(!(await ask('Delete this expense'+(M.e.receipt?' and its receipt':'')+'?','Delete')))return;const id=M.id,r=M.e.receipt;hideModal();if(await del('exp',id)){if(r)sb.storage.from('ops-receipts').remove([r]).catch(()=>{});toast('Expense deleted')}}
+async function billPaid(ref){const[id,k]=ref.split('|'),o=clone(S.ord.find(x=>x.id===id)||{});if(!o.id)return;const d=val(`bp-${id}-${k}`)||today();o.sup={...(o.sup||{}),[k]:d};if(await put('ord',o))toast(`${k==='costPaid'?'Supplier cost':'Freight'} for ${o.no} counted as paid on ${fd(d)}`)}
+function moneyCsv(){const[a,z]=mRange(),R=ledger().filter(x=>x.date>=a&&x.date<=z);saveFile(`Vision Printed Blinds money ${a==='0000-01-01'&&z.startsWith('9999')?'all':(a==='0000-01-01'?'start':a)+' to '+(z.startsWith('9999')?today():z)}.csv`,toCsv([['Date','In / out','Who','What','Category','Amount incl. GST (CAD)','GST (CAD)','Amount before GST (CAD)','Receipt'],...R.map(x=>[x.date,x.dir==='in'?'In':'Out',x.who,x.what,x.cat,(x.dir==='in'?1:-1)*x.amt,(x.dir==='in'?1:-1)*x.gst,(x.dir==='in'?1:-1)*r2(x.amt-x.gst),x.rcpt?'Yes':''])]))}
 
 /* ---------- events ---------- */
+document.addEventListener('change',e=>{const id=e.target.id;if(id==='mA'||id==='mZ'){U[id]=e.target.value;U.mN=100;render()}});
 const ACT={close:()=>closeModal(),go:v=>{location.hash=v},
 'cat-new':()=>openCat(),'cat-edit':id=>openCat(id),'cat-save':saveCat,'cat-del':delCat,'cat-import':openImport,'cat-doimport':doImport,'cat-export':exportCat,
 'opt-new':()=>openOpt(),'opt-edit':id=>openOpt(id),'opt-save':saveOpt,'opt-del':delOpt,
@@ -772,8 +879,12 @@ const ACT={close:()=>closeModal(),go:v=>{location.hash=v},
 'v-wadd':()=>{const W=M.v.windows;W.push(newWin(W[W.length-1]));$('#wins').innerHTML=winsHtml();touch();const r=document.querySelectorAll('#wins .room');r[r.length-1].focus()},
 'v-wdup':i=>{const W=M.v.windows;W.splice(+i+1,0,{...clone(W[+i]),wid:uid('w'),room:''});$('#wins').innerHTML=winsHtml();touch()},
 'v-wdel':async i=>{if(M.v.windows.length<2){toast('Keep at least one window');return}if(!(await ask('Remove window '+(+i+1)+'?','Remove')))return;M.v.windows.splice(+i,1);$('#wins').innerHTML=winsHtml();touch()},
+'x-new':async id=>{if(M.kind==='order'&&id)hideModal();openExp(null,id||'')},'x-open':async id=>{if(M.kind==='order')hideModal();openExp(id)},'x-save':saveExp,'x-del':delExp,'x-rview':viewReceipt,
+'x-gst5':()=>{const a=num(val('x-amount'));if(!a){toast('Enter the amount first');return}$('#x-gst').value=gstIn(a).toFixed(2)},
+'x-rdel':()=>{M.rDrop=M.e.receipt;M.e.receipt='';M.e.rName='';$('#x-rc').innerHTML=rcptHtml(M.e)},'x-rclear':()=>{M.file=null;$('#x-rc').innerHTML=rcptHtml(M.e)},
+'m-f':f=>{U.mF=f;U.mN=100;render()},'m-more':()=>{U.mN+=200;$('#mList').innerHTML=mRows()},'m-billpaid':billPaid,'m-csv':moneyCsv,
 'c-new':()=>openCus(),'c-open':id=>openCus(id),'c-save':saveCus,'c-del':delCus,'fr-use':v=>{if(M.kind!=='quote')return;M.q.freightCad=String(v);M.q.freightUsd='';M.dirty=true;const i=$('[data-q=freightCad]');if(i)i.value=v;updSum();toast('Freight set to '+money(+v)+' CAD')},'st-save':saveSetup,'st-backup':backup,'tm-save':u=>tmSave(u),'pw-save':savePw,'sign-out':async()=>{await sb.auth.signOut();ME=null;if(live)sb.removeChannel(live);live=null;showLogin()}};
-const ADMIN_ONLY=new Set(['cat-new','cat-edit','cat-save','cat-del','cat-import','cat-doimport','cat-export','opt-new','opt-edit','opt-save','opt-del','q-new','q-open','q-save','q-pdf','q-copy','q-accept','q-del','v-quote','o-next','o-set','o-pickset','o-toquote','tm-save','o-pay','o-paydel','o-inv','o-invpdf','o-qpdf','o-csv','o-sup','o-cancel','o-del','c-del','st-save','st-backup']);
+const ADMIN_ONLY=new Set(['x-new','x-open','x-save','x-del','x-rview','x-gst5','x-rdel','x-rclear','m-billpaid','m-csv','cat-new','cat-edit','cat-save','cat-del','cat-import','cat-doimport','cat-export','opt-new','opt-edit','opt-save','opt-del','q-new','q-open','q-save','q-pdf','q-copy','q-accept','q-del','v-quote','o-next','o-set','o-pickset','o-toquote','tm-save','o-pay','o-paydel','o-inv','o-invpdf','o-qpdf','o-csv','o-sup','o-cancel','o-del','c-del','st-save','st-backup']);
 document.addEventListener('click',e=>{const a=e.target.closest('[data-act]');if(!a||a.disabled)return;if(ADMIN_ONLY.has(a.dataset.act)&&!isAdmin()){e.preventDefault();toast('Only the admin can do this.');return}const f=ACT[a.dataset.act];if(f){e.preventDefault();f(a.dataset.id)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#modal').hidden&&$('#ask').hidden)closeModal();if(e.key==='Enter'&&e.target.matches('tr[data-act]'))e.target.click()});
 $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()});
@@ -782,6 +893,11 @@ document.addEventListener('input',e=>{
   if(id==='catQ'){U.catQ=el.value;U.catN=150;$('#catList').innerHTML=catRows();return}
   if(id==='qQ'){U.qQ=el.value;$('#qList').innerHTML=qRows();return}
   if(id==='cQ'){U.cQ=el.value;$('#cList').innerHTML=cRows();return}
+  if(id==='mQ'){U.mQ=el.value;U.mN=100;$('#mList').innerHTML=mRows();return}
+  if(id==='mP'){U.mP=el.value;U.mN=100;render();return}
+  if(id==='mA'||id==='mZ')return;
+  if(id==='x-file'){const f=el.files&&el.files[0];if(f){if(f.size>10485760){toast('That file is over 10 MB. Take a smaller photo.');return}M.file=f;expFromForm();$('#x-rc').innerHTML=rcptHtml(M.e)}return}
+  if(M.kind==='exp'){M.dirty=true;return}
   if(id==='ci-pcad'){ciCad();return}
   if(id==='imp'){impPreview();return}
   if(M.kind==='visit'){visInput(el);return}
