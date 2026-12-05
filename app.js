@@ -48,7 +48,7 @@ const cname=id=>(CUS(id)||{}).name||(id?'Deleted customer':'No customer');
 const hasPrice=i=>i&&i.price!==''&&i.price!=null&&!isNaN(+i.price);
 const itemLabel=(i,sep=' · ')=>i?[i.type,i.collection,i.colour,i.opacity].filter(Boolean).join(sep)+(i.code?' ('+i.code+')':''):'';
 const byName=(a,b)=>(a.name||'').localeCompare(b.name||'');
-const fx=()=>+S.st.fx||1.4;
+let QFX=0;const fx=()=>QFX||+S.st.fx||1.4;
 function initials(c){const s=((c&&(c.company||c.name))||'XX').replace(/[^A-Za-z ]/g,' ').trim().split(/\s+/);return(s.length>1?s[0][0]+s[1][0]:(s[0]||'XX').slice(0,2)).toUpperCase()}
 function calcLine(l){
   const st=S.st,f=UNITS[l.unit]||25.4;let w=(meas(l.w)||0)*f,h=(meas(l.h)||0)*f;
@@ -65,7 +65,8 @@ function share(total,weights){
   if(!weights||!weights.length||weights.some(w=>w==null))return null;const sum=weights.reduce((s,w)=>s+w,0),n=weights.length;
   let acc=0;return weights.map((w,i)=>{if(i===n-1)return r2(total-acc);const v=r2(sum>0?total*w/sum:total/n);acc=r2(acc+v);return v});
 }
-function totals(q){
+function totals(q){const p=QFX;QFX=+q.fx||0;try{return totals0(q)}finally{QFX=p}}
+function totals0(q){
   const st=S.st,L=q.lines.map(l=>({...l,...calcLine(l)}));
   const missing=L.some(l=>l.usd==null),costUsd=L.reduce((s,l)=>s+(l.usd||0),0),x=fx(),fr=num(q.freightCad)!=null?num(q.freightCad)/x:(num(q.freightUsd)||0);
   const costCad=r2((costUsd+fr)*x),byLine=q.mode==='lines';let sub,amts;
@@ -299,11 +300,17 @@ async function tmSave(u){const nu=($(`[data-tm-user="${CSS.escape(u)}"]`)||{}).v
   if(nu.trim()&&nu.trim()!==u){const{error}=await sb.rpc('ops_set_username',{p_old:u,p_new:nu.trim()});if(error){toast(error.message);return}did.push('username');if(ME&&ME.username===u)ME.username=nu.trim()}
   if(pw){const{error}=await sb.rpc('ops_set_password',{p_username:nu.trim()||u,p_password:pw});if(error){toast(error.message);return}did.push('password')}
   if(!did.length){toast('Nothing to change');return}toast('Saved '+did.join(' and ')+' for '+(nu.trim()||u));loadTeam()}
+function fxSetup(){const st=S.st,a=!!st.fxAuto;
+  return`<div class="fxbox span4"><div class="grid g4"><label>US$ to CAD rate${a?' (automatic)':''}<input data-st="fx" inputmode="decimal" value="${esc(st.fx)}" ${a?'readonly':''}></label><label class="ck" style="align-self:end"><input type="checkbox" data-st="fxAuto" ${a?'checked':''}> Update every day from the Bank of Canada</label><label>Add to bank rate (%)<input data-st="fxMargin" inputmode="decimal" value="${esc(st.fxMargin??0)}" placeholder="0"></label><button class="btn" style="align-self:end" data-act="fx-now">Update now</button></div>
+  <p class="muted" style="font-size:13px;margin:8px 0 0">${st.fxBank?`Bank of Canada: <b>${(+st.fxBank).toFixed(4)}</b> on ${fd(st.fxDate)}${a&&+st.fxMargin?` + ${st.fxMargin}% = ${(+st.fx).toFixed(4)}`:''}. `:''}Checked every weekday after the bank publishes (about 2:30 pm Edmonton time). Draft quotes use today’s rate; a quote keeps its rate from the moment it is sent, and orders keep their quote’s rate.</p></div>`}
+async function fxNow(){toast('Checking the Bank of Canada…');const{data,error}=await sb.rpc('ops_fx_refresh',{p_env:document.documentElement.dataset.env==='dev'?'dev':'live'});if(error){toast('Could not get the rate: '+error.message);return}
+  const{data:d}=await sb.from(DB('ops_settings')).select('data').eq('id','main').maybeSingle();if(d&&d.data)S.st={...DEF,...d.data};render();
+  toast(`Bank of Canada ${(+data.bank).toFixed(4)} on ${fd(data.date)}${data.auto?' · now using '+(+data.fx).toFixed(4):' · automatic updates are off, so the rate wasn’t changed'}`)}
 function vSetup(){
   const st=S.st,acct=`<h3>Your account</h3><div class="box"><p>Username <b>${esc(ME?ME.username:'')}</b> · ${ME&&ME.role==='admin'?'Admin':'Operator'}</p><div class="grid g4" style="margin-top:12px"><label class="span2">New password (8+ characters)<input id="pw1" type="password" autocomplete="new-password"></label><button class="btn" style="align-self:end" data-act="pw-save">Change password</button><button class="btn ghost" style="align-self:end" data-act="sign-out">Sign out</button></div></div>`;
   if(!isAdmin())return`<section class="band"><div class="wrap"><h1>Setup</h1><p class="sub">Business details, prices and numbering are managed by the admin.</p>${acct}</div></section>`;
   return`<section class="band"><div class="wrap"><div class="vh"><div><h1>Setup</h1><p class="sub">Your details on quotes and invoices, pricing defaults and numbering.</p></div><button class="btn pri" data-act="st-save">Save setup</button></div>${acct}<h3>Team</h3><div class="box" id="team"><p class="muted">Loading…</p></div>
-  ${SF.map(([h,fs])=>`<h3>${h}</h3><div class="grid g4">${fs.map(([k,l,t])=>`<label>${l}${t==='mode'?modeSel(st[k],`data-st="${k}"`):`<input data-st="${k}" ${t==='n'?'inputmode="decimal"':''} value="${esc(st[k])}">`}</label>`).join('')}</div>`).join('')}
+  ${SF.map(([h,fs])=>`<h3>${h}</h3><div class="grid g4">${fs.map(([k,l,t])=>k==='fx'?fxSetup():`<label>${l}${t==='mode'?modeSel(st[k],`data-st="${k}"`):`<input data-st="${k}" ${t==='n'?'inputmode="decimal"':''} value="${esc(st[k])}">`}</label>`).join('')}</div>`).join('')}
   <h3>Numbering</h3><div class="grid g4"><label>Next quote number<input id="cn-quote" inputmode="numeric" value="${esc(S.cnt.quote)}"></label><label>Next invoice number<input id="cn-invoice" inputmode="numeric" value="${esc(S.cnt.invoice)}"></label></div>
   <h3>Printed terms</h3><div class="grid g4"><label class="span2">On quotes<textarea rows="4" data-st="terms">${esc(st.terms)}</textarea></label><label class="span2">On invoices<textarea rows="4" data-st="invTerms">${esc(st.invTerms)}</textarea></label></div>
   <h3>Backup</h3><p class="muted" style="margin-bottom:10px">Download everything (catalog, customers, quotes, orders) as one file.</p><button class="btn" data-act="st-backup">Download backup</button>
@@ -312,7 +319,7 @@ function vSetup(){
 
 /* ---------- modal plumbing ---------- */
 function showModal(h){$('#sheet').innerHTML=h;$('#modal').hidden=false;document.body.classList.add('lock');const f=$('#sheet .x');f&&f.focus()}
-function hideModal(){$('#modal').hidden=true;document.body.classList.remove('lock');M={kind:null}}
+function hideModal(){QFX=0;$('#modal').hidden=true;document.body.classList.remove('lock');M={kind:null}}
 async function closeModal(){if(M.kind==='visit'){const v=M.v;if(M.dirty&&(v.cusId||visHas(v)))await saveVisit(true);hideModal();return}if(M.dirty&&!(await ask('Close without saving your changes?','Close without saving')))return;hideModal()}
 const head=(eb,t,sub)=>`<div class="mh"><div><p>${esc(eb)}</p><h2>${esc(t)}</h2>${sub?`<p>${esc(sub)}</p>`:''}</div><button class="x" data-act="close" aria-label="Close">×</button></div>`;
 const val=id=>{const e=document.getElementById(id);return e?e.value.trim():''};
@@ -434,7 +441,7 @@ const newLine=p=>({lid:uid('l'),room:'',type:p?p.type||'':'',coll:p?p.coll||'':'
 function openQuote(id,cusId){
   const st=S.st;let q=id?S.quo.find(x=>x.id===id):null;
   q=q?clone(q):{id:uid('q'),no:'',cusId:cusId||'',date:today(),valid:addDays(today(),+st.validDays||30),status:'Draft',lines:[newLine()],freightUsd:'',mode:st.defMode,profit:st.defProfit,markup:st.defMarkup,fixed:'',discount:st.defDiscount,install:'included',installAmt:'',notes:'',internal:'',isNew:true};
-  M={kind:'quote',q,dirty:false};showModal(quoteHtml());updLinePrices();
+  M={kind:'quote',q,dirty:false};QFX=+q.fx||0;showModal(quoteHtml());updLinePrices();
 }
 const prodOpts=sel=>[...new Set(S.cat.map(c=>c.type))].sort().map(t=>`<optgroup label="${esc(t)}">${S.cat.filter(c=>c.type===t).map(c=>`<option value="${esc(c.id)}" ${c.id===sel?'selected':''}>${esc([c.collection,c.colour,c.code].filter(Boolean).join(' · '))}${hasPrice(c)?'':' (no price)'}</option>`).join('')}</optgroup>`).join('');
 function lineHtml(l,i){
@@ -458,8 +465,11 @@ const linesHtml=()=>M.q.lines.map(lineHtml).join('');
 const modeVal=q=>q.mode==='lines'?`<label id="modeVal"><span>Window prices</span><input disabled value="Set on each window"></label>`:`<label id="modeVal"><span>${q.mode==='fixed'?'Price before GST ($)':q.mode==='profit'?'Target profit ($)':'Markup (%)'}<span class="rq" aria-hidden="true">*</span></span><input data-q="${q.mode}" inputmode="decimal" value="${esc(q[q.mode])}"></label>`;
 function qSum(){
   const t=totals(M.q);
-  return`<dl class="sum"><div><dt>Supplier cost${t.freightUsd?' + freight':''}</dt><dd>${money(t.costCad)}${t.missing?' <small class="warn">incomplete</small>':''}</dd></div><div><dt>Your profit</dt><dd class="${t.profit<0?'warn':''}">${money(t.profit)}</dd></div><div><dt>Regular price</dt><dd>${money(t.regular)}</dd></div><div><dt>Discount ${t.dp}%</dt><dd>-${money(t.discAmt)}</dd></div><div><dt>Installation</dt><dd>${t.install==='extra'?money(t.installAmt):t.install==='included'?'Included':'Separate'}</dd></div><div><dt>Subtotal</dt><dd>${money(t.subtotal)}</dd></div><div><dt>GST ${t.gstPct}%</dt><dd>${money(t.gst)}</dd></div><div class="tot"><dt><label for="q-final">Customer pays${t.totalSet?' (set by you)':''}</label></dt><dd><input id="q-final" data-q="totalIncl" inputmode="decimal" value="${esc(M.q.totalIncl||'')}" placeholder="${money(t.total)}" aria-describedby="q-final-hint"></dd><small id="q-final-hint">${t.totalSet?'Clear it to go back to the calculated price':'Tap to type the final price, incl. GST'}</small></div></dl>`;
+  return`<dl class="sum"><div><dt>Supplier cost${t.freightUsd?' + freight':''}</dt><dd>${money(t.costCad)}${t.missing?' <small class="warn">incomplete</small>':''}</dd></div><div><dt>Your profit</dt><dd class="${t.profit<0?'warn':''}">${money(t.profit)}</dd></div><div><dt>Regular price</dt><dd>${money(t.regular)}</dd></div><div><dt>Discount ${t.dp}%</dt><dd>-${money(t.discAmt)}</dd></div><div><dt>Installation</dt><dd>${t.install==='extra'?money(t.installAmt):t.install==='included'?'Included':'Separate'}</dd></div><div><dt>Subtotal</dt><dd>${money(t.subtotal)}</dd></div><div><dt>GST ${t.gstPct}%</dt><dd>${money(t.gst)}</dd></div><div class="tot"><dt><label for="q-final">Customer pays${t.totalSet?' (set by you)':''}</label></dt><dd><input id="q-final" data-q="totalIncl" inputmode="decimal" value="${esc(M.q.totalIncl||'')}" placeholder="${money(t.total)}" aria-describedby="q-final-hint"></dd><small id="q-final-hint">${t.totalSet?'Clear it to go back to the calculated price':'Tap to type the final price, incl. GST'}</small></div></dl>${fxLine()}`;
 }
+function fxLine(){const q=M.q,st=S.st,now=+st.fx||1.4,src=st.fxAuto&&st.fxDate?` (Bank of Canada, ${fd(st.fxDate)}${+st.fxMargin?' + '+st.fxMargin+'%':''})`:'';
+  if(+q.fx){const diff=Math.abs(+q.fx-now)>0.00005;return`<p class="fxl">US$ rate locked at <b>${(+q.fx).toFixed(4)}</b>${q.fxDate?' on '+fd(q.fxDate):''}, when the quote was sent.${diff?` Today’s rate is ${now.toFixed(4)}. <button class="btn sm" data-act="q-fxnow">Use today’s rate</button>`:''}</p>`}
+  return`<p class="fxl">Using today’s US$ rate <b>${now.toFixed(4)}</b>${src}. It locks when the quote is sent.</p>`}
 const qMini=()=>{const t=totals(M.q);return`<span>Profit<b class="${t.profit<0?'warn':''}">${money(t.profit)}</b></span><span>Total<b>${money(t.total)}</b></span>`};
 function updSum(){const a=$('#qsum'),b=$('#qmini'),f=$('#frbox');if(a){const ae=document.activeElement,keep=ae&&ae.id==='q-final'?[ae.selectionStart,ae.selectionEnd]:null;a.innerHTML=qSum();if(keep){const n=$('#q-final');n.focus();try{n.setSelectionRange(keep[0],keep[1])}catch(e){}}}if(b)b.innerHTML=qMini();if(f)f.innerHTML=frHtml();updLinePrices()}
 function freezeLines(q){const t=totals(q);q.lines.forEach((ln,j)=>{const c=t.L[j];ln.price=c&&c.amt!=null?(c.amt/c.qty).toFixed(2):''})}
@@ -517,7 +527,8 @@ async function saveNewCus(){const c={id:uid('c'),name:val('nc-name'),company:'',
 async function saveQuote(quiet){
   const q=M.q;if(!q.cusId){toast('Choose a customer first');return false}
   if(!q.no){let n=await nextNo('quote');if(n==null)return false;const pre='VPB-'+initials(CUS(q.cusId))+'-';while(S.quo.some(x=>x.no&&x.no.endsWith('-'+n)))n=await nextNo('quote');q.no=pre+n}
-  q.isNew=false;q.updated=today();if(hasOrder(q))q.status='Accepted';const ok=await put('quo',q);if(!ok)return false;M.dirty=false;
+  q.isNew=false;q.updated=today();if(hasOrder(q))q.status='Accepted';
+  if(q.status!=='Draft'&&!(+q.fx)){q.fx=+S.st.fx||1.4;q.fxDate=today();QFX=q.fx}const ok=await put('quo',q);if(!ok)return false;M.dirty=false;if($('#qsum'))updSum();
   if(q.visitId){const v=S.vis.find(x=>x.id===q.visitId);if(v&&v.quoteId!==q.id)await put('vis',{...clone(v),quoteId:q.id,status:'Quoted'},true)}
   const h=$('#sheet .mh h2');if(h)h.textContent=q.no;const ni=$('[data-q=no]');if(ni)ni.value=q.no;
   if(!quiet)toast('Quote '+q.no+' saved');return true;
@@ -752,7 +763,7 @@ async function orderPdf(kind){
 }
 
 /* ---------- setup ---------- */
-async function saveSetup(){const p={};document.querySelectorAll('[data-st]').forEach(e=>{const k=e.dataset.st,n=['fx','gst','validDays','insideDeduct','minArea','defDiscount','defProfit','defMarkup','expRate','seaRate','expOver','seaOver','expFx','seaFx','overLen','volDiv'].includes(k);p[k]=n?(num(e.value)??DEF[k]):e.value.trim()});const cv={quote:parseInt(val('cn-quote')),invoice:parseInt(val('cn-invoice'))};await putSettings(p);
+async function saveSetup(){const p={};document.querySelectorAll('[data-st]').forEach(e=>{const k=e.dataset.st;if(e.type==='checkbox'){p[k]=e.checked;return}const n=['fxMargin','fx','gst','validDays','insideDeduct','minArea','defDiscount','defProfit','defMarkup','expRate','seaRate','expOver','seaOver','expFx','seaFx','overLen','volDiv'].includes(k);p[k]=n?(num(e.value)??DEF[k]):e.value.trim()});const cv={quote:parseInt(val('cn-quote')),invoice:parseInt(val('cn-invoice'))};const fxCh=p.fxAuto&&(!S.st.fxAuto||+p.fxMargin!==+(S.st.fxMargin||0));await putSettings(p);if(fxCh)fxNow();
   for(const k of['quote','invoice']){const v=cv[k];if(v&&v!==S.cnt[k]){const{error}=await sb.from(DB('ops_counters')).update({value:v}).eq('kind',k);if(error){dbErr(error);return}S.cnt[k]=v}}toast('Setup saved')}
 async function savePw(){const p=val('pw1');if(p.length<8){toast('Use at least 8 characters');return}const{error}=await sb.auth.updateUser({password:p});toast(error?error.message:'Password changed');if(!error)$('#pw1').value=''}
 function backup(){saveFile(`Vision Printed Blinds backup ${today()}.json`,JSON.stringify({settings:S.st,counters:S.cnt,visits:S.vis,catalog:S.cat,options:S.opt,customers:S.cus,quotes:S.quo,orders:S.ord,expenses:S.exp},null,1))}
@@ -880,7 +891,9 @@ const ACT={close:()=>closeModal(),go:v=>{location.hash=v},
 'l-add':()=>{const L=M.q.lines;L.push(newLine(L[L.length-1]));M.dirty=true;$('#lines').innerHTML=linesHtml();updSum();const r=document.querySelectorAll('#lines .room');r[r.length-1].focus()},
 'l-dup':i=>{const L=M.q.lines;L.splice(+i+1,0,{...clone(L[+i]),lid:uid('l')});M.dirty=true;$('#lines').innerHTML=linesHtml();updSum()},
 'l-del':i=>{if(M.q.lines.length<2){toast('A quote needs at least one window');return}M.q.lines.splice(+i,1);M.dirty=true;$('#lines').innerHTML=linesHtml();updSum()},
-'q-save':()=>saveQuote(),'q-pdf':()=>needQuote('download the quote PDF')&&quotePdf(),'q-copy':()=>needQuote('send the quote')&&copyText(quoteEmail(M.q)),'q-accept':()=>needQuote('start the order')&&acceptQuote(),'q-del':delQuote,'q-newcus':showNewCus,'q-cussave':saveNewCus,
+'q-save':()=>saveQuote(),'q-pdf':()=>needQuote('download the quote PDF')&&quotePdf(),'q-fxnow':()=>{M.q.fx=+S.st.fx||1.4;M.q.fxDate=today();QFX=M.q.fx;M.dirty=true;$('#lines').innerHTML=linesHtml();updSum();toast('Quote now uses '+M.q.fx.toFixed(4)+'. Save to keep it.')},
+'fx-now':fxNow,
+'q-copy':()=>needQuote('send the quote')&&copyText(quoteEmail(M.q)),'q-accept':()=>needQuote('start the order')&&acceptQuote(),'q-del':delQuote,'q-newcus':showNewCus,'q-cussave':saveNewCus,
 'o-open':async id=>{if(M.kind==='quote'&&M.dirty&&!(await ask('Leave this quote without saving?','Leave')))return;openOrder(id)},
 'o-next':()=>{const o=curO(),n=OST[OST.indexOf(o.status)+1];if(n)setStatus(n)},'o-set':s=>setStatus(s),'o-toquote':()=>toQuote(),'o-pickset':()=>{const v=val('o-pick');if(v==='__quote')return toQuote();if(v===curO().status){toast('Already at '+v);return}setStatus(v)},'o-pay':addPay,'o-paydel':j=>delPay(+j),'o-inv':makeInvoice,'o-invpdf':()=>orderPdf('invoice'),'o-qpdf':()=>orderPdf('quote'),'o-csv':supplierCsv,'o-sup':saveSup,'o-cancel':cancelOrder,'o-del':delOrder,
 'v-new':async id=>{if(await leaveOk())openVisit(null,id||'')},'v-open':async id=>{if(await leaveOk())openVisit(id)},'v-save':()=>saveVisit(),'v-copy':()=>copyText(visitText(M.v)),'v-quote':visitQuote,'v-del':delVisit,'v-newcus':showNewCus,
@@ -892,7 +905,7 @@ const ACT={close:()=>closeModal(),go:v=>{location.hash=v},
 'x-rdel':()=>{M.rDrop=M.e.receipt;M.e.receipt='';M.e.rName='';$('#x-rc').innerHTML=rcptHtml(M.e)},'x-rclear':()=>{M.file=null;$('#x-rc').innerHTML=rcptHtml(M.e)},
 'm-f':f=>{U.mF=f;U.mN=100;render()},'m-all':()=>{U.mP='all';U.mN=100;render()},'m-more':()=>{U.mN+=200;$('#mList').innerHTML=mRows()},'m-billpaid':billPaid,'m-csv':moneyCsv,
 'c-new':()=>openCus(),'c-open':id=>openCus(id),'c-save':saveCus,'c-del':delCus,'fr-use':v=>{if(M.kind!=='quote')return;M.q.freightCad=String(v);M.q.freightUsd='';M.dirty=true;const i=$('[data-q=freightCad]');if(i)i.value=v;updSum();toast('Freight set to '+money(+v)+' CAD')},'st-save':saveSetup,'st-backup':backup,'tm-save':u=>tmSave(u),'pw-save':savePw,'sign-out':async()=>{await sb.auth.signOut();ME=null;if(live)sb.removeChannel(live);live=null;showLogin()}};
-const ADMIN_ONLY=new Set(['x-new','x-open','x-save','x-del','x-rview','x-gst5','x-rdel','x-rclear','m-billpaid','m-csv','cat-new','cat-edit','cat-save','cat-del','cat-import','cat-doimport','cat-export','opt-new','opt-edit','opt-save','opt-del','q-new','q-open','q-save','q-pdf','q-copy','q-accept','q-del','v-quote','o-next','o-set','o-pickset','o-toquote','tm-save','o-pay','o-paydel','o-inv','o-invpdf','o-qpdf','o-csv','o-sup','o-cancel','o-del','c-del','st-save','st-backup']);
+const ADMIN_ONLY=new Set(['q-fxnow','fx-now','x-new','x-open','x-save','x-del','x-rview','x-gst5','x-rdel','x-rclear','m-billpaid','m-csv','cat-new','cat-edit','cat-save','cat-del','cat-import','cat-doimport','cat-export','opt-new','opt-edit','opt-save','opt-del','q-new','q-open','q-save','q-pdf','q-copy','q-accept','q-del','v-quote','o-next','o-set','o-pickset','o-toquote','tm-save','o-pay','o-paydel','o-inv','o-invpdf','o-qpdf','o-csv','o-sup','o-cancel','o-del','c-del','st-save','st-backup']);
 document.addEventListener('click',e=>{const a=e.target.closest('[data-act]');if(!a||a.disabled)return;if(ADMIN_ONLY.has(a.dataset.act)&&!isAdmin()){e.preventDefault();toast('Only the admin can do this.');return}const f=ACT[a.dataset.act];if(f){e.preventDefault();f(a.dataset.id)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#modal').hidden&&$('#ask').hidden)closeModal();if(e.key==='Enter'&&e.target.matches('tr[data-act]'))e.target.click()});
 $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()});

@@ -195,3 +195,5 @@ label.miss,p.miss{color:var(--warn)}
 .saved .svh{font:600 20px 'Space Grotesk',sans-serif;color:light-dark(#15803d,#4ade80);margin:0 0 8px}
 .lrow.hl{background:var(--hl);transition:background 1.5s ease-out}.lrow.hl.fade{background:transparent}
 :root{--hl:light-dark(#d4f2df,#14402a)}
+.fxl{font-size:13px;color:var(--mut);margin:10px 0 0;line-height:1.5}.fxl .btn{margin-left:6px}
+.fxbox{grid-column:1/-1;background:var(--mist);border-radius:10px;padding:12px 14px}
