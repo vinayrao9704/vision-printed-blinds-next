@@ -197,3 +197,7 @@ label.miss,p.miss{color:var(--warn)}
 :root{--hl:light-dark(#d4f2df,#14402a)}
 .fxl{font-size:13px;color:var(--mut);margin:10px 0 0;line-height:1.5}.fxl .btn{margin-left:6px}
 .fxbox{grid-column:1/-1;background:var(--mist);border-radius:10px;padding:12px 14px}
+.sum.sup>div.stot{grid-column:1/-1}.sum .stot dt{font-weight:600}
+.sumh{font:600 13px Inter,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:18px 0 8px}
+.sum dt small{font-weight:400;color:var(--mut);font-size:12px;margin-left:4px}
+#frbox .btn.on{background:var(--ink,#111);color:var(--bg,#fff);border-color:transparent}
